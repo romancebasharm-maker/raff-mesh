@@ -7,7 +7,8 @@ plugins {
 
 android {
     namespace = "app.raff.mesh"
-    compileSdk = 37
+    // Compose and Backdrop are built against these minor releases of Android 17.
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         applicationId = "app.raff.messenger"

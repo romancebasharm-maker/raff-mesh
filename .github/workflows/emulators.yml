@@ -82,7 +82,7 @@ jobs:
       - name: Keep the evidence where it can be read without signing in
         if: always()
         run: |
-          cd emulator-out
+          mkdir -p emulator-out && cd emulator-out
           shopt -s nullglob
           for f in log-*.txt; do grep -aE ' [EWF] |Raff|Mesh|wifi|Gatt|Noise|app.raff' "$f" | tail -4000 > "short-$f" || true; rm "$f"; done
           git init -q -b emulator-results

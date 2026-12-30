@@ -2,6 +2,7 @@ name: build
 
 on:
   push:
+    branches-ignore: [emulator-results]
   workflow_dispatch:
 
 permissions:

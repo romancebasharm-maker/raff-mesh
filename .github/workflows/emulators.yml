@@ -3,10 +3,11 @@ name: emulators
 # The real APK on three emulators with a shared virtual Bluetooth radio. Not a substitute for real phones.
 on:
   push:
+    branches-ignore: [emulator-results]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   three-phones:
@@ -49,8 +50,12 @@ jobs:
       - name: Results
         if: always()
         run: cat emulator-out/results.md >> "$GITHUB_STEP_SUMMARY" || true
-      - uses: actions/upload-artifact@v4
+      - name: Keep the evidence where it can be read without signing in
         if: always()
-        with:
-          name: emulator-results
-          path: emulator-out
+        run: |
+          cd emulator-out
+          for f in log-*.txt; do grep -aE ' [EWF] |Raff|Mesh|Aware|Gatt|Noise|app.raff' "$f" | tail -4000 > "short-$f" || true; rm "$f"; done
+          git init -q -b emulator-results
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "Emulator run ${{ github.run_number }} of ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" emulator-results

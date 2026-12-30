@@ -1,10 +1,13 @@
 package app.raff.mesh
 
 import android.content.Context
+import androidx.paging.PagingSource
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.Embedded
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
@@ -30,9 +33,18 @@ data class Contact(
     @ColumnInfo(defaultValue = "") val accountName: String = "",
     /** The last account of ours that we told them about. */
     @ColumnInfo(defaultValue = "0") val told: Int = 0,
-)
+    /** The owner of this phone agreed that [account] is this person's. */
+    @ColumnInfo(defaultValue = "0") val confirmed: Boolean = false,
+) {
+    /** Known only from the site, never met nearby. */
+    val onlyOnline get() = key.startsWith(ONLINE)
 
-@Entity(tableName = "messages")
+    companion object {
+        const val ONLINE = "raff:"
+    }
+}
+
+@Entity(tableName = "messages", indices = [Index("peer", "shownAt"), Index("siteId")])
 data class ChatMessage(
     @PrimaryKey(autoGenerate = true) val row: Long = 0,
     val id: String,
@@ -46,6 +58,10 @@ data class ChatMessage(
     val synced: Int = WAITING,
     /** The RAFF account that wrote it, or 0 if nobody had signed in yet. */
     @ColumnInfo(defaultValue = "0") val owner: Int = 0,
+    /** Its number on the site, or 0. */
+    @ColumnInfo(defaultValue = "0") val siteId: Int = 0,
+    /** Its place in the conversation: when it got here, not the other phone's clock. */
+    @ColumnInfo(defaultValue = "0") val shownAt: Long = System.currentTimeMillis(),
 ) {
     companion object {
         const val WAITING = 0
@@ -53,6 +69,15 @@ data class ChatMessage(
         const val REFUSED = 2
     }
 }
+
+/** A conversation in the list, with its last message if it has any. */
+data class ChatRow(
+    @Embedded val contact: Contact,
+    val lastText: String?,
+    val lastMine: Boolean?,
+    val lastAt: Long?,
+    val unread: Int,
+)
 
 /** A message ready for the site. [account] is the recipient's. */
 class UploadRow(val id: String, val account: Int, val text: String, val sentAt: Long) {
@@ -86,7 +111,20 @@ interface RaffDao {
     @Query("SELECT * FROM contacts WHERE `key` = :key") fun contact(key: String): Contact?
     @Upsert fun saveContact(contact: Contact)
 
-    @Query("SELECT * FROM messages ORDER BY row") fun messages(): Flow<List<ChatMessage>>
+    @Query("DELETE FROM contacts WHERE `key` = :key") fun dropContact(key: String)
+
+    @Query(
+        "SELECT c.*, m.text AS lastText, m.mine AS lastMine, m.sentAt AS lastAt, " +
+            "(SELECT COUNT(*) FROM messages u WHERE u.peer = c.`key` AND u.mine = 0 AND u.read = 0) AS unread " +
+            "FROM contacts c LEFT JOIN messages m ON m.`row` = " +
+            "(SELECT l.`row` FROM messages l WHERE l.peer = c.`key` ORDER BY l.shownAt DESC, l.`row` DESC LIMIT 1) " +
+            "ORDER BY m.shownAt DESC, c.name"
+    )
+    fun chats(): Flow<List<ChatRow>>
+    @Query("SELECT * FROM messages WHERE peer = :peer ORDER BY shownAt DESC, `row` DESC") fun messages(peer: String): PagingSource<Int, ChatMessage>
+    @Query("SELECT COUNT(*) FROM messages WHERE mine = 1 AND delivered = 0") fun underway(): Flow<Int>
+    @Query("SELECT COUNT(*) FROM messages WHERE mine = 1 AND synced = 0") fun unsaved(): Flow<Int>
+    @Query("SELECT COUNT(*) FROM carried WHERE sender != :me AND recipient != :me") fun carriedForOthers(me: String): Flow<Int>
     @Insert fun addMessage(message: ChatMessage)
     @Query("SELECT COUNT(*) FROM messages WHERE id = :id") fun hasMessage(id: String): Int
     @Query("UPDATE messages SET delivered = 1 WHERE id = :id") fun markDelivered(id: String)
@@ -100,6 +138,31 @@ interface RaffDao {
     @Query("UPDATE messages SET owner = :owner WHERE mine = 1 AND owner = 0") fun claim(owner: Int)
     @Query("SELECT * FROM contacts WHERE `key` IN (SELECT peer FROM messages WHERE mine = 1)") fun writtenTo(): List<Contact>
 
+    // The site's side of a conversation. A person may be known here twice, so these go by account.
+    @Query("SELECT * FROM contacts WHERE account = :account AND (confirmed = 1 OR `key` = :online) ORDER BY confirmed DESC LIMIT 1")
+    fun contactOf(account: Int, online: String): Contact?
+    @Query("UPDATE messages SET siteId = :siteId, synced = 1 WHERE id = :id") fun link(id: String, siteId: Int)
+    @Query("SELECT COUNT(*) FROM messages WHERE siteId = :siteId") fun hasSite(siteId: Int): Int
+    @Query(
+        "SELECT * FROM messages WHERE siteId = 0 AND mine = :mine AND text = :text " +
+            "AND peer IN (SELECT `key` FROM contacts WHERE account = :account) ORDER BY `row`"
+    )
+    fun unlinked(account: Int, mine: Boolean, text: String): List<ChatMessage>
+    @Query(
+        "UPDATE messages SET delivered = 1 WHERE mine = 1 AND delivered = 0 AND siteId BETWEEN 1 AND :siteId " +
+            "AND peer IN (SELECT `key` FROM contacts WHERE account = :account)"
+    )
+    fun arrived(account: Int, siteId: Int)
+    @Query("SELECT COALESCE(MAX(siteId), 0) FROM messages WHERE mine = 0 AND read = 1 AND peer IN (SELECT `key` FROM contacts WHERE account = :account)")
+    fun readHere(account: Int): Int
+    @Query(
+        "SELECT * FROM messages WHERE id LIKE 'site:%' AND mine = 0 AND text = :text AND sentAt >= :since " +
+            "AND peer IN (SELECT `key` FROM contacts WHERE account = :account) ORDER BY siteId LIMIT 1"
+    )
+    fun siteCopy(account: Int, text: String, since: Long): ChatMessage?
+    @Query("UPDATE messages SET id = :id WHERE `row` = :row") fun rename(row: Long, id: String)
+    @Query("UPDATE messages SET peer = :to WHERE peer = :from") fun move(from: String, to: String)
+
     @Query("SELECT * FROM carried ORDER BY arrivedAt, rowid") fun carried(): List<CarriedRow>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun addCarried(row: CarriedRow)
     @Query("DELETE FROM carried WHERE id = :id") fun dropCarried(id: String)
@@ -111,7 +174,7 @@ interface RaffDao {
 
 @Database(
     entities = [Contact::class, ChatMessage::class, CarriedRow::class, SeenRow::class, CounterRow::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class RaffDb : RoomDatabase() {
@@ -119,7 +182,7 @@ abstract class RaffDb : RoomDatabase() {
 
     companion object {
         fun open(context: Context): RaffDb =
-            Room.databaseBuilder(context.applicationContext, RaffDb::class.java, "raff.db").addMigrations(ACCOUNTS).build()
+            Room.databaseBuilder(context.applicationContext, RaffDb::class.java, "raff.db").addMigrations(ACCOUNTS, ONLINE).build()
 
         private val ACCOUNTS = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -127,6 +190,17 @@ abstract class RaffDb : RoomDatabase() {
                 db.execSQL("ALTER TABLE contacts ADD COLUMN accountName TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE contacts ADD COLUMN told INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE messages ADD COLUMN owner INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val ONLINE = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE contacts ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN siteId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN shownAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE messages SET shownAt = sentAt")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_messages_peer_shownAt ON messages (peer, shownAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_messages_siteId ON messages (siteId)")
             }
         }
     }

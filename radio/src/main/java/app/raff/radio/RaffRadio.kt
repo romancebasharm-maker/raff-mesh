@@ -19,15 +19,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** [key] is the phone's Noise public key in hex. [ready] means an encrypted link is up. */
-data class RadioPeer(val key: String, val name: String, val direct: Boolean, val ready: Boolean)
+/** [key] is the phone's Noise public key in hex. [ready] means an encrypted link is up, [wifi] that it is over Wi-Fi. */
+data class RadioPeer(val key: String, val name: String, val direct: Boolean, val ready: Boolean, val wifi: Boolean = false)
 
 /** bitchat's Bluetooth mesh behind one door. */
 class RaffRadio(
     context: Context,
+    private val allowed: () -> Boolean,
     private val wanted: () -> Set<String>,
+    /** Called every two seconds, with nobody in it while Bluetooth is off or not allowed. */
     private val onPeers: (List<RadioPeer>) -> Unit,
     private val onPacket: (fromKey: String, packet: ByteArray) -> Unit,
+    private val onWifiOffer: (fromKey: String, offer: String) -> Unit,
 ) {
     private val app = context.applicationContext
     private val lastHandshake = ConcurrentHashMap<String, Long>()
@@ -36,9 +39,11 @@ class RaffRadio(
 
     private val delegate = object : BluetoothMeshDelegate {
         override fun didReceiveMessage(message: BitchatMessage) {
-            if (!message.isPrivate || !message.content.startsWith(PREFIX)) return
+            if (!message.isPrivate || !message.content.startsWith("raff")) return
             val id = message.senderPeerID ?: return
             val key = mesh?.getPeerInfo(id)?.noisePublicKey?.hex() ?: return
+            if (message.content.startsWith(OFFER)) return onWifiOffer(key, message.content.substring(OFFER.length))
+            if (!message.content.startsWith(PREFIX)) return
             val packet = try {
                 Base64.decode(message.content.substring(PREFIX.length), Base64.NO_WRAP)
             } catch (_: IllegalArgumentException) {
@@ -78,17 +83,22 @@ class RaffRadio(
         }
     }
 
-    fun send(key: String, packet: ByteArray) {
+    fun send(key: String, packet: ByteArray) = say(key, PREFIX + Base64.encodeToString(packet, Base64.NO_WRAP))
+
+    /** How to reach this phone over Wi-Fi. */
+    fun offerWifi(key: String, offer: String) = say(key, OFFER + offer)
+
+    private fun say(key: String, text: String) {
         val service = mesh ?: return
         val id = service.getPeerNicknames().keys
             .find { service.getPeerInfo(it)?.noisePublicKey?.hex() == key && service.hasEstablishedSession(it) } ?: return
         val name = service.getPeerInfo(id)?.nickname.orEmpty().ifEmpty { id }
-        service.sendPrivateMessage(PREFIX + Base64.encodeToString(packet, Base64.NO_WRAP), id, name)
+        service.sendPrivateMessage(text, id, name)
     }
 
     /** bitchat's service does not survive Bluetooth being switched off, and once stopped it can only be replaced. */
     private suspend fun followBluetooth() {
-        val on = app.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+        val on = allowed() && app.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
         val current = mesh
         if (!on || current?.isReusable() == false) {
             current?.stopServices()
@@ -126,6 +136,7 @@ class RaffRadio(
     companion object {
         private const val TAG = "RaffRadio"
         private const val PREFIX = "raff1:"
+        private const val OFFER = "raffw:"
 
         /** This phone's address and the key that opens its mail. Created on first use. */
         fun identity(context: Context): Pair<String, ByteArray> {

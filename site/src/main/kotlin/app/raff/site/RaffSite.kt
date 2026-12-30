@@ -1,8 +1,12 @@
 package app.raff.site
 
 import java.io.IOException
+import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -33,6 +37,21 @@ sealed interface Upload {
     data class Done(val saved: Set<String>, val refused: Set<String>) : Upload
     data object SignedOut : Upload
     data object TryLater : Upload
+    /** This site has no mesh-sync yet; use [RaffSite.post]. */
+    data object NotOffered : Upload
+}
+
+/** [newest] is the highest message id in it; [readByPeer] and [readByMe] are how far each has read. */
+data class Conversation(val id: Int, val peer: Int, val peerName: String, val newest: Int, val readByPeer: Int, val readByMe: Int)
+
+data class SiteMessage(val id: Int, val mine: Boolean, val text: String, val sentAtMs: Long)
+
+/** An answer from the site, or why there is none. */
+sealed interface Answer<out T> {
+    data class Got<T>(val value: T) : Answer<T>
+    data object SignedOut : Answer<Nothing>
+    data object Refused : Answer<Nothing>
+    data object TryLater : Answer<Nothing>
 }
 
 /** RAFF's site, as its web pages use it. Calls block; use a background thread. */
@@ -75,10 +94,56 @@ class RaffSite(baseUrl: String) {
                     Upload.Done(saved = with("created", "duplicate"), refused = with("rejected"))
                 }
                 answer.code == 401 -> Upload.SignedOut
+                answer.code == 404 || answer.code == 405 -> Upload.NotOffered
                 else -> Upload.TryLater
             }
         }
     }
+
+    /** The latest conversations of this account, the web's included. */
+    fun conversations(session: Session): Answer<List<Conversation>> = ask({ read("api/messages/threads", session) }) { body ->
+        json.decodeFromString<Threads>(body).threads.mapNotNull(ThreadOut::conversation)
+    }
+
+    /** Opens the conversation with [account], new or old. */
+    fun open(session: Session, account: Int): Answer<Conversation> =
+        ask({ write("api/messages/threads", session).post(json.encodeToString(Open(account)).toRequestBody(JSON)) }) { body ->
+            requireNotNull(json.decodeFromString<Opened>(body).thread.conversation())
+        }
+
+    /** The last 60 messages, oldest first. */
+    fun latest(session: Session, conversation: Int): Answer<List<SiteMessage>> =
+        ask({ read("api/messages/thread/$conversation/messages?limit=60", session) }) { body ->
+            json.decodeFromString<Messages>(body).messages.map(MessageOut::message).sortedBy { it.id }
+        }
+
+    /** Up to 100 messages after [after], oldest first. */
+    fun messages(session: Session, conversation: Int, after: Int): Answer<List<SiteMessage>> =
+        ask({ read("api/messages/sync?thread_id=$conversation&after_id=$after", session) }) { body ->
+            json.decodeFromString<Messages>(body).messages.map(MessageOut::message)
+        }
+
+    fun post(session: Session, conversation: Int, text: String): Answer<SiteMessage> =
+        ask({ write("api/messages/thread/$conversation/messages", session).post(json.encodeToString(Text(text)).toRequestBody(JSON)) }) { body ->
+            json.decodeFromString<Posted>(body).message.message()
+        }
+
+    fun markRead(session: Session, conversation: Int, upTo: Int): Answer<Unit> =
+        ask({ write("api/messages/thread/$conversation/read", session).post(json.encodeToString(Read(upTo)).toRequestBody(JSON)) }) { }
+
+    private fun <T> ask(request: () -> Request.Builder, read: (String) -> T): Answer<T> = attempt(Answer.TryLater) {
+        call(request()) { answer ->
+            when {
+                answer.isSuccessful -> Answer.Got(read(answer.body.string()))
+                answer.code == 401 -> Answer.SignedOut
+                answer.code == 403 || answer.code == 404 || answer.code == 422 -> Answer.Refused
+                else -> Answer.TryLater
+            }
+        }
+    }
+
+    private fun read(path: String, session: Session) =
+        Request.Builder().url(base.resolve(path)!!).header("Cookie", "$SESSION=${session.cookie}")
 
     private fun request(path: String) = Request.Builder().url(base.newBuilder().addPathSegments(path).build())
 
@@ -106,6 +171,8 @@ class RaffSite(baseUrl: String) {
         failed
     } catch (_: IllegalArgumentException) { // an answer that is not the site's JSON
         failed
+    } catch (_: DateTimeException) {
+        failed
     }
 
     companion object {
@@ -131,3 +198,36 @@ class RaffSite(baseUrl: String) {
 )
 @Serializable private class Results(val results: List<Result>)
 @Serializable private class Result(@SerialName("client_uuid") val id: String, val status: String)
+
+@Serializable private class Open(@SerialName("account_id") val account: Int)
+@Serializable private class Opened(val thread: ThreadOut)
+@Serializable private class Threads(val threads: List<ThreadOut>)
+@Serializable private class ThreadOut(
+    val id: Int,
+    val peer: PeerOut? = null,
+    val last: LastOut? = null,
+    @SerialName("peer_last_read_id") val readByPeer: Int = 0,
+    @SerialName("last_read_id") val readByMe: Int = 0,
+) {
+    fun conversation() = peer?.let { Conversation(id, it.id, it.name, last?.id ?: 0, readByPeer, readByMe) }
+}
+@Serializable private class PeerOut(val id: Int, val name: String)
+@Serializable private class LastOut(val id: Int)
+@Serializable private class Messages(val messages: List<MessageOut>)
+@Serializable private class Posted(val message: MessageOut)
+@Serializable private class MessageOut(
+    val id: Int,
+    val mine: Boolean,
+    val body: String = "",
+    val created: String,
+    val deleted: Boolean = false,
+) {
+    /** The site stores text as HTML. Its times are UTC, with or without saying so. */
+    fun message() = SiteMessage(
+        id, mine, if (deleted) "" else body.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", "\u00a0").replace("&amp;", "&"),
+        (if (created.endsWith("Z") || created.drop(10).contains('+')) OffsetDateTime.parse(created).toInstant()
+        else LocalDateTime.parse(created).toInstant(ZoneOffset.UTC)).toEpochMilli(),
+    )
+}
+@Serializable private class Text(val body: String, val kind: String = "text")
+@Serializable private class Read(@SerialName("message_id") val upTo: Int)

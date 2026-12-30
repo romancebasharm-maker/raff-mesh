@@ -1,8 +1,133 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">رف</string>
-    <string name="channel_mesh">الاتصال القريب</string>
-    <string name="channel_messages">الرسايل</string>
-    <string name="mesh_on">رف شغال من غير نت</string>
-    <string name="mesh_on_detail">بيستقبل رسايلك وبيوصّل رسايل غيرك وهي مقفولة</string>
+    <string name="channel_mesh">الاتصال</string>
+    <string name="channel_messages">الرسائل</string>
+    <string name="mesh_on">رف متصل</string>
+    <string name="mesh_on_detail">يستقبل رسائلك ويوصل رسائل غيرك وهي مغلقة</string>
+    <string name="unknown_reader">قارئ %1$s</string>
+
+    <string name="chats">المحادثات</string>
+    <string name="friends">الأصدقاء</string>
+    <string name="connection">الاتصال</string>
+    <string name="back">رجوع</string>
+    <string name="retry">إعادة المحاولة</string>
+    <string name="you">أنت</string>
+    <string name="you_said">أنت: %1$s</string>
+    <string name="add">إضافة</string>
+    <string name="yesterday">أمس</string>
+    <string name="today">اليوم</string>
+
+    <string name="no_new_messages">لا رسائل جديدة</string>
+    <plurals name="new_messages">
+        <item quantity="zero">لا رسائل جديدة</item>
+        <item quantity="one">رسالة جديدة</item>
+        <item quantity="two">رسالتان جديدتان</item>
+        <item quantity="few">%d رسائل جديدة</item>
+        <item quantity="many">%d رسالة جديدة</item>
+        <item quantity="other">%d رسالة جديدة</item>
+    </plurals>
+    <string name="no_friends_near">لا أحد من أصدقائك بالقرب</string>
+    <plurals name="friends_near">
+        <item quantity="zero">لا أحد من أصدقائك بالقرب</item>
+        <item quantity="one">صديق واحد بالقرب منك</item>
+        <item quantity="two">صديقان بالقرب منك</item>
+        <item quantity="few">%d أصدقاء بالقرب منك</item>
+        <item quantity="many">%d صديقًا بالقرب منك</item>
+        <item quantity="other">%d صديق بالقرب منك</item>
+    </plurals>
+
+    <string name="no_messages_yet">لا رسائل بعد</string>
+    <string name="chats_empty">لا محادثات بعد</string>
+    <string name="chats_empty_text">أضف صديقًا بالقرب منك، ثم راسله حتى بعد أن يبتعد.</string>
+    <string name="find_friends">البحث عن أصدقاء</string>
+    <string name="chats_error">تعذّر فتح محادثاتك</string>
+    <string name="chats_error_text">رسائلك ما زالت محفوظة على هاتفك.</string>
+
+    <string name="send">إرسال</string>
+    <string name="write_message">اكتب رسالة</string>
+    <string name="chat_empty">ابدأ الحديث</string>
+    <string name="chat_empty_text">تصل رسالتك حتى لو أغلق صديقك التطبيق الآن.</string>
+    <string name="chat_error">تعذّر فتح المحادثة</string>
+    <string name="arrived">وصلت</string>
+    <string name="saved_online">محفوظة في رف</string>
+    <string name="refused_online">لم يقبلها موقع رف</string>
+    <string name="underway">في الطريق</string>
+    <string name="over_wifi">متصل عبر الواي فاي</string>
+    <string name="over_bluetooth">متصل عبر البلوتوث</string>
+    <string name="over_internet">تصله رسائلك عبر الإنترنت</string>
+    <string name="over_others">بعيد الآن، تصله رسائلك مع من يمر به</string>
+    <string name="online_later">تُرسل الرسائل عند عودة الإنترنت</string>
+    <string name="claims_account">يقول إن حسابه في رف: %1$s</string>
+    <string name="claims_account_text">إن كان هو صديقك، فأكّد لتجتمع رسائله هنا.</string>
+    <string name="confirm">تأكيد</string>
+
+    <string name="i_am_in">أنا الآن في</string>
+    <string name="hall">صالة %1$s</string>
+    <string name="hall_seen_by">يراه أصدقاؤك فقط</string>
+    <string name="your_friends">أصدقاؤك</string>
+    <string name="people_near">أشخاص بالقرب منك</string>
+    <string name="near_you">بالقرب منك</string>
+    <string name="near_in_hall">بالقرب منك، في %1$s</string>
+    <string name="last_place">آخر مكان: %1$s</string>
+    <string name="far_now">ليس بالقرب الآن</string>
+    <string name="on_raff">من رف</string>
+    <string name="code">الرمز %1$s</string>
+    <string name="open_chat">مراسلة %1$s</string>
+    <string name="friends_empty">نبحث عن قرّاء حولك</string>
+    <string name="friends_empty_text">اطلب من صديقك أن يفتح رف بالقرب منك، وسيظهر اسمه هنا.</string>
+    <string name="friends_error">لا نستطيع العثور على من حولك</string>
+    <string name="friends_error_text">يعثر رف على الأصدقاء بالبلوتوث. محادثاتك عبر الإنترنت تعمل من دونه.</string>
+
+    <string name="connected">متصل</string>
+    <string name="connected_over">عبر %1$s</string>
+    <string name="and">%1$s و%2$s</string>
+    <string name="nobody_near">لا أحد بالقرب</string>
+    <string name="searching">نبحث حولك</string>
+    <string name="not_connected">غير متصل</string>
+    <string name="not_connected_text">تُحفظ رسائلك وتُرسل عند أول اتصال.</string>
+    <string name="nobody_near_text">ستصل رسائلك عندما يقترب أحد أو يعود الإنترنت.</string>
+    <string name="map_note">على الحلقة المنقّطة من تصل إليهم عبر هاتف آخر</string>
+    <string name="ways_out">طرق الاتصال</string>
+    <string name="bluetooth">البلوتوث</string>
+    <string name="wifi">الواي فاي</string>
+    <string name="internet">الإنترنت</string>
+    <string name="bluetooth_on">يعثر على من حولك</string>
+    <string name="bluetooth_off">مغلق</string>
+    <string name="bluetooth_denied">يحتاج إلى إذنك</string>
+    <string name="bluetooth_missing">غير متاح في هذا الهاتف</string>
+    <string name="wifi_linked">ينقل الرسائل أسرع</string>
+    <string name="wifi_ready">جاهز لمن معك على الشبكة نفسها</string>
+    <string name="wifi_off">لست على شبكة واي فاي</string>
+    <string name="wifi_denied">يحتاج إلى إذنك</string>
+    <string name="internet_on">تصل رسائلك إلى البعيد</string>
+    <string name="internet_off">لا يوجد إنترنت</string>
+    <string name="internet_signed_out">سجّل الدخول لتراسل البعيد</string>
+    <string name="internet_expired">انتهت مدة الدخول، سجّل من جديد</string>
+    <string name="internet_checking">نتصل بموقع رف</string>
+    <string name="internet_unreachable">موقع رف لا يستجيب، سنحاول من جديد</string>
+    <string name="turn_on">تشغيل</string>
+    <string name="allow">السماح</string>
+    <string name="sign_in">دخول</string>
+    <string name="not_arrived">لم تصل بعد</string>
+    <string name="carried_for_others">تحملها لغيرك</string>
+    <string name="not_saved">لم تُحفظ في رف بعد</string>
+    <string name="signed_in_as">حسابك في رف: %1$s</string>
+    <string name="sign_out">خروج</string>
+
+    <string name="welcome">رسائلك تصل، حتى من دون إنترنت</string>
+    <string name="welcome_text">يعثر رف على من حولك بالبلوتوث، وينقل الرسائل بالواي فاي، ويستعمل الإنترنت لمن هو بعيد.</string>
+    <string name="your_name">اسمك كما يراه الناس</string>
+    <string name="start">ابدأ</string>
+    <string name="welcome_permission">سيطلب هاتفك إذن الأجهزة القريبة. رف لا يقرأ موقعك.</string>
+
+    <string name="sign_in_title">الدخول إلى رف</string>
+    <string name="sign_in_text">تصل رسائلك إلى البعيد وتُحفظ في محادثاتك على الموقع. يرى من تراسله اسم حسابك.</string>
+    <string name="email">البريد الإلكتروني</string>
+    <string name="password">كلمة المرور</string>
+    <string name="two_step_code">رمز التحقق بخطوتين</string>
+    <string name="signing_in">لحظة واحدة</string>
+    <string name="sign_in_check">تحقّق من البريد وكلمة المرور.</string>
+    <string name="sign_in_unreachable">لا نستطيع الوصول إلى موقع رف. تحقّق من الإنترنت ثم حاول من جديد.</string>
+    <string name="sign_in_social">إن كنت تدخل بحساب جوجل أو فيسبوك، فأنشئ كلمة مرور أولًا من «نسيت كلمة المرور» في الموقع.</string>
 </resources>

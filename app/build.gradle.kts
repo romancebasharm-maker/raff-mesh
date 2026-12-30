@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
 
@@ -13,7 +14,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.3.$versionCode"
+        versionName = "1.1.$versionCode"
         buildConfigField("String", "SITE_URL", "\"${System.getenv("RAFF_SITE_URL") ?: "https://raffbooks.duckdns.org"}\"")
     }
 
@@ -44,6 +45,16 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
+    implementation(libs.compose.graphics.shapes)
+    implementation(libs.navigation3.ui)
+    implementation(libs.androidx.paging.compose)
+    implementation(libs.androidx.room.paging)
+    implementation(libs.accompanist.permissions)
+    implementation(libs.lottie.compose)
+    implementation(libs.backdrop)
+    implementation(libs.shimmer)
+    implementation(libs.lucide)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

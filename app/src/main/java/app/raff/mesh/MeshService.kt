@@ -17,15 +17,11 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 
-/** Keeps receiving and carrying messages while the screen is off. */
+/** Keeps receiving and carrying messages while the screen is off, over whichever ways are there. */
 class MeshService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!Permissions.radioGranted(this)) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         ServiceCompat.startForeground(this, 1, Notices.ongoing(this), type)
         RaffMesh.get(this).start()
@@ -48,17 +44,23 @@ object Permissions {
     /** The app also works if notifications are refused. */
     val all: Array<String> = buildList {
         addAll(radio)
+        if (Build.VERSION.SDK_INT >= 37) add(Manifest.permission.ACCESS_LOCAL_NETWORK)
         if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
     }.toTypedArray()
 
-    fun radioGranted(context: Context) =
-        radio.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+    fun radioGranted(context: Context) = radio.all { granted(context, it) }
+
+    /** Android 17 asks before an app may talk to other devices on the same Wi-Fi. */
+    fun wifiGranted(context: Context) = Build.VERSION.SDK_INT < 37 || granted(context, Manifest.permission.ACCESS_LOCAL_NETWORK)
+
+    private fun granted(context: Context, permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 }
 
 object Notices {
     private fun channel(context: Context, id: String, name: Int, importance: Int) =
         context.getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel(id, context.getString(name), importance))
+            .createNotificationChannel(NotificationChannel(id, context.inArabic().getString(name), importance))
 
     private fun open(context: Context, peer: String?): PendingIntent = PendingIntent.getActivity(
         context, peer.hashCode(),
@@ -70,8 +72,8 @@ object Notices {
         channel(context, "mesh", R.string.channel_mesh, NotificationManager.IMPORTANCE_LOW)
         return NotificationCompat.Builder(context, "mesh")
             .setSmallIcon(R.drawable.ic_note)
-            .setContentTitle(context.getString(R.string.mesh_on))
-            .setContentText(context.getString(R.string.mesh_on_detail))
+            .setContentTitle(context.inArabic().getString(R.string.mesh_on))
+            .setContentText(context.inArabic().getString(R.string.mesh_on_detail))
             .setContentIntent(open(context, null))
             .setOngoing(true)
             .build()

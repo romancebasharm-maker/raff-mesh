@@ -98,8 +98,7 @@ class RaffSiteTest {
     }
 
     @Test fun `messages stay queued while the site cannot take them`() {
-        // 404 is what the site answers until its sync endpoint is deployed.
-        for (code in listOf(403, 404, 405, 422, 429, 500, 503)) assertEquals(Upload.TryLater, uploadGets(json("{}", code)), "$code")
+        for (code in listOf(403, 422, 429, 500, 503)) assertEquals(Upload.TryLater, uploadGets(json("{}", code)), "$code")
         assertEquals(Upload.TryLater, uploadGets(MockResponse(body = "<html>")))
         server.close()
         assertEquals(Upload.TryLater, site.upload(me, listOf(hello)))
@@ -120,5 +119,17 @@ class RaffSiteTest {
         assertContains(requests.last().headers["Cookie"]!!, "raff_session=signed.cookie")
         server.close()
         site.logout(me)
+    }
+
+    @Test fun `a site without mesh-sync is told apart from a broken one`() {
+        assertEquals(Upload.NotOffered, uploadGets(json("""{"detail":"Not Found"}""", 404)))
+        assertEquals(Upload.TryLater, uploadGets(json("oops", 502)))
+    }
+
+    @Test fun `a busy or broken site is asked again later`() {
+        for (reply in listOf(json("{}", 429), json("<html>", 200), json("", 500))) {
+            answer = { reply }
+            assertEquals(Answer.TryLater, site.conversations(me))
+        }
     }
 }

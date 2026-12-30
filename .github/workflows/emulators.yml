@@ -1,6 +1,7 @@
 name: emulators
 
-# The real APK on three emulators with a shared virtual Bluetooth radio. Not a substitute for real phones.
+# The real APK on three emulators with a shared virtual Bluetooth radio and Wi-Fi. Not a substitute for real phones.
+# The unsigned run also tests the internet path, against a stand-in site: the signed APK only talks to the real one.
 # On a signed/* branch it tests the signed APK in dist/ and, only if that passes, publishes it.
 on:
   push:
@@ -28,6 +29,8 @@ jobs:
           gradle-version: '9.6.0'
       - name: Build
         if: ${{ !startsWith(github.ref, 'refs/heads/signed/') }}
+        env:
+          RAFF_SITE_URL: http://10.0.2.2:8790
         run: gradle :app:assembleDebug --console=plain -q
       - name: Start three emulators
         run: |
@@ -50,7 +53,7 @@ jobs:
           "$adb" start-server
           for i in 0 1 2; do
             nohup "$ANDROID_HOME/emulator/emulator" -avd "phone$i" -port $((5554 + 2 * i)) -memory 2048 -cores 2 \
-              -no-window -skin 720x1280 -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
+              -no-window -skin 780x1688 -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
               > "emulator-out/emulator$i.txt" 2>&1 &
           done
           for n in $(seq 60); do
@@ -68,7 +71,11 @@ jobs:
           done
           exit 1
       - name: Exchange messages
-        run: python3 tools/emulator_test.py "$APK" emulator-5554 emulator-5556 emulator-5558
+        env:
+          SITE_PORT: ${{ !startsWith(github.ref, 'refs/heads/signed/') && '8790' || '' }}
+        run: |
+          pip install -q uiautomator2==3.16.1
+          python3 tools/emulator_test.py "$APK" emulator-5554 emulator-5556 emulator-5558
       - name: Results
         if: always()
         run: cat emulator-out/results.md >> "$GITHUB_STEP_SUMMARY" || true
@@ -77,7 +84,7 @@ jobs:
         run: |
           cd emulator-out
           shopt -s nullglob
-          for f in log-*.txt; do grep -aE ' [EWF] |Raff|Mesh|Aware|Gatt|Noise|app.raff' "$f" | tail -4000 > "short-$f" || true; rm "$f"; done
+          for f in log-*.txt; do grep -aE ' [EWF] |Raff|Mesh|wifi|Gatt|Noise|app.raff' "$f" | tail -4000 > "short-$f" || true; rm "$f"; done
           git init -q -b emulator-results
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "Emulator run ${{ github.run_number }} of ${{ github.sha }}"

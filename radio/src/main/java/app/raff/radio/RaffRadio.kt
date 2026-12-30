@@ -31,7 +31,6 @@ class RaffRadio(
 ) {
     private val app = context.applicationContext
     private val lastHandshake = ConcurrentHashMap<String, Long>()
-    private val waitingSince = ConcurrentHashMap<String, Long>()
     private var scope: CoroutineScope? = null
     @Volatile private var mesh: BluetoothMeshService? = null
 
@@ -111,8 +110,7 @@ class RaffRadio(
             val info = service?.getPeerInfo(id)?.takeIf { it.isConnected } ?: return@mapNotNull null
             val key = info.noisePublicKey?.hex() ?: return@mapNotNull null
             val ready = service.hasEstablishedSession(id)
-            if (ready) waitingSince.remove(id)
-            else if (info.isDirectConnection || key in wantedKeys) handshake(service, id)
+            if (!ready && (info.isDirectConnection || key in wantedKeys)) handshake(service, id)
             RadioPeer(key, info.nickname, info.isDirectConnection, ready)
         }
         onPeers(found.distinctBy { it.key })
@@ -120,9 +118,6 @@ class RaffRadio(
 
     private fun handshake(service: BluetoothMeshService, id: String) {
         val now = System.currentTimeMillis()
-        // When both phones start at once, both handshakes fail. The higher id gives the other a head start.
-        val since = waitingSince.getOrPut(id) { now }
-        if (service.myPeerID > id && now - since < 6_000) return
         if (now - (lastHandshake[id] ?: 0) < 15_000) return
         lastHandshake[id] = now
         service.initiateNoiseHandshake(id)

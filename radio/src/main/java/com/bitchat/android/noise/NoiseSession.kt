@@ -12,7 +12,7 @@ import java.security.SecureRandom
  */
 class NoiseSession(
     private val peerID: String,
-    private val isInitiator: Boolean,
+    val isInitiator: Boolean,
     private val localStaticPrivateKey: ByteArray,
     private val localStaticPublicKey: ByteArray
 ) {

@@ -1,6 +1,7 @@
 package com.bitchat.android.noise
 
 import android.util.Log
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -13,7 +14,12 @@ class NoiseSessionManager(
     
     companion object {
         private const val TAG = "NoiseSessionManager"
+        private const val FIRST_MESSAGE_SIZE = 32
     }
+
+    // RAFF: the same id the mesh announces, needed to settle who yields when both sides start at once.
+    private val localPeerID = MessageDigest.getInstance("SHA-256").digest(localStaticPublicKey)
+        .joinToString("") { "%02x".format(it) }.take(16)
     
     private val sessions = ConcurrentHashMap<String, NoiseSession>()
     
@@ -85,7 +91,15 @@ class NoiseSessionManager(
         
         try {
             var session = getSession(peerID)
-            
+
+            // RAFF: a first message means the other side is starting afresh. Upstream failed both sides here,
+            // and two phones retrying in step never linked. Now the lower id's handshake wins.
+            if (session != null && message.size == FIRST_MESSAGE_SIZE) {
+                if (session.isInitiator && session.isHandshaking() && localPeerID < peerID) return null
+                removeSession(peerID)
+                session = null
+            }
+
             // If no session exists, create one as responder
             if (session == null) {
                 Log.d(TAG, "Creating new RESPONDER session for $peerID")

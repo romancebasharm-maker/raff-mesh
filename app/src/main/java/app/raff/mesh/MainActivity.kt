@@ -32,6 +32,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +51,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,14 +61,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.raff.radio.RadioPeer
+import app.raff.site.Login
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private val Wine = Color(0xFF7A1F2B)
 private val Rose = Color(0xFFD97B8C)
@@ -99,7 +106,12 @@ class MainActivity : ComponentActivity() {
                     Surface(Modifier.fillMaxSize()) {
                         Box(Modifier.systemBarsPadding().imePadding()) {
                             val open = chat
-                            if (open == null) Home(mesh) { chat = it } else Chat(mesh, open) { chat = null }
+                            var signingIn by rememberSaveable { mutableStateOf(false) }
+                            when {
+                                open != null -> Chat(mesh, open) { chat = null }
+                                signingIn -> SignIn(mesh) { signingIn = false }
+                                else -> Home(mesh, { chat = it }) { signingIn = true }
+                            }
                         }
                     }
                 }
@@ -123,7 +135,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Home(mesh: RaffMesh, openChat: (String) -> Unit) {
+private fun Home(mesh: RaffMesh, openChat: (String) -> Unit, signIn: () -> Unit) {
     val context = LocalContext.current
     var name by remember { mutableStateOf(mesh.name) }
     var granted by remember { mutableStateOf(Permissions.radioGranted(context)) }
@@ -164,7 +176,7 @@ private fun Home(mesh: RaffMesh, openChat: (String) -> Unit) {
             Spacer(Modifier.height(16.dp))
         }
         if (!granted) item {
-            Text("رف بيستخدم البلوتوث والواي فاي عشان الرسايل تعدّي من موبايل لموبايل. أندرويد 12 وأقدم بيطلب إذن الموقع عشان كده، ورف ما بيقراش مكانك.")
+            Text("رف بيستخدم البلوتوث عشان الرسايل تعدّي من موبايل لموبايل. أندرويد 11 وأقدم بيطلب إذن الموقع عشان كده، ورف ما بيقراش مكانك.")
             Spacer(Modifier.height(8.dp))
             Button(onClick = { ask.launch(Permissions.all) }) { Text("اسمح بالاتصال") }
             TextButton(onClick = {
@@ -209,6 +221,10 @@ private fun Home(mesh: RaffMesh, openChat: (String) -> Unit) {
                 TextButton(onClick = { mesh.addFriend(p) }) { Text("ضيف صاحب") }
             }
         }
+        item {
+            Spacer(Modifier.height(20.dp))
+            AccountLine(mesh, messages.count { it.mine && it.synced == ChatMessage.WAITING }, signIn)
+        }
     }
 }
 
@@ -226,6 +242,73 @@ private fun Welcome(done: (String) -> Unit) {
         OutlinedTextField(text, { text = it.take(15) }, Modifier.fillMaxWidth(), label = { Text("اسمك اللي هيظهر للناس") }, singleLine = true)
         Spacer(Modifier.height(12.dp))
         Button(onClick = { keyboard?.hide(); done(text) }, enabled = text.isNotBlank()) { Text("ابدأ") }
+    }
+}
+
+@Composable
+private fun AccountLine(mesh: RaffMesh, waiting: Int, signIn: () -> Unit) {
+    val account by mesh.account.current.collectAsState()
+    val linked = account
+    Title("حسابك على رف")
+    Text(
+        when {
+            linked == null -> "سجّل دخول، ورسايلك هتتحفظ في حسابك أول ما النت يرجع."
+            linked.session == null -> "دخولك بحساب ${linked.name} انتهى. سجّل تاني عشان باقي رسايلك تتحفظ."
+            waiting > 0 -> "داخل بحساب ${linked.name}. رسايل لسه ما اتحفظتش على رف: $waiting"
+            else -> "داخل بحساب ${linked.name}"
+        }
+    )
+    if (linked?.session == null) TextButton(onClick = signIn) { Text("سجّل دخول") }
+    else TextButton(onClick = mesh::signOut) { Text("اخرج من الحساب") }
+}
+
+@Composable
+private fun SignIn(mesh: RaffMesh, close: () -> Unit) {
+    BackHandler(onBack = close)
+    val scope = rememberCoroutineScope()
+    var email by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var needsCode by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
+        TextButton(onClick = close) { Text("رجوع") }
+        Text("ادخل بحساب رف", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(8.dp))
+        Text("رسايلك هتتحفظ في محادثاتك على الموقع أول ما النت يرجع. أصحابك اللي بتكلمهم هيشوفوا اسم حسابك.")
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(
+            email, { email = it }, Modifier.fillMaxWidth(), label = { Text("البريد الإلكتروني") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+        )
+        OutlinedTextField(
+            password, { password = it }, Modifier.fillMaxWidth(), label = { Text("كلمة المرور") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+        if (needsCode) OutlinedTextField(
+            code, { code = it }, Modifier.fillMaxWidth(), label = { Text("كود التحقق بخطوتين") }, singleLine = true,
+        )
+        if (problem.isNotEmpty()) Text(problem, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error)
+        Spacer(Modifier.height(12.dp))
+        Button(
+            enabled = !busy && email.isNotBlank() && password.isNotEmpty() && (!needsCode || code.isNotBlank()),
+            onClick = {
+                busy = true
+                problem = ""
+                scope.launch {
+                    when (val answer = mesh.signIn(email, password, code.trim().ifEmpty { null })) {
+                        is Login.Done -> close()
+                        Login.NeedsCode -> needsCode = true
+                        is Login.Refused -> problem = answer.reason.ifEmpty { "راجع البريد وكلمة المرور" }
+                        Login.Unreachable -> problem = "مش قادرين نوصل لموقع رف. اتأكد من النت وجرّب تاني."
+                    }
+                    busy = false
+                }
+            },
+        ) { Text(if (busy) "ثانية واحدة" else "ادخل") }
+        Spacer(Modifier.height(12.dp))
+        Text("لو بتدخل رف بجوجل أو فيسبوك، اعمل كلمة مرور الأول من «نسيت كلمة المرور» على الموقع.", style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -281,6 +364,7 @@ private fun Chat(mesh: RaffMesh, peer: String, close: () -> Unit) {
                 Text(contact?.name.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 val near = if (peers.any { it.key == peer }) "قريب منك" else "مش قريب، رسايلك هتوصله مع اللي بيعدّوا"
                 Text(listOfNotNull(contact?.hall?.ifEmpty { null }, near).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                if (contact != null && contact.account > 0) Text("بيقول إن حسابه على رف: ${contact.accountName}", style = MaterialTheme.typography.bodySmall)
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
@@ -295,7 +379,12 @@ private fun Chat(mesh: RaffMesh, peer: String, close: () -> Unit) {
                             .padding(horizontal = 14.dp, vertical = 9.dp),
                     )
                     val state = if (!m.mine) "" else if (m.delivered) " · وصلت" else " · في الطريق"
-                    Text(time.format(Date(m.sentAt)) + state, style = MaterialTheme.typography.bodySmall)
+                    val saved = when (m.synced) {
+                        ChatMessage.SAVED -> " · محفوظة على رف"
+                        ChatMessage.REFUSED -> " · رف ما قبلش يحفظها"
+                        else -> ""
+                    }
+                    Text(time.format(Date(m.sentAt)) + state + saved, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

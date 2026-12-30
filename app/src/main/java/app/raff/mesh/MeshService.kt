@@ -45,18 +45,10 @@ object Permissions {
         listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
     }
 
-    /** Adds what only Wi-Fi Aware and notifications use; the app works if those are refused. */
+    /** The app also works if notifications are refused. */
     val all: Array<String> = buildList {
         addAll(radio)
-        if (Build.VERSION.SDK_INT in 31..32) {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            add(Manifest.permission.NEARBY_WIFI_DEVICES)
-            add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        if (Build.VERSION.SDK_INT >= 37) add("android.permission.ACCESS_LOCAL_NETWORK")
+        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
     }.toTypedArray()
 
     fun radioGranted(context: Context) =

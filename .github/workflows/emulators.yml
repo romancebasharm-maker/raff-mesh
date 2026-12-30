@@ -1,6 +1,7 @@
 name: emulators
 
 # The real APK on three emulators with a shared virtual Bluetooth radio. Not a substitute for real phones.
+# On a signed/* branch it tests the signed APK in dist/ and, only if that passes, publishes it.
 on:
   push:
     branches-ignore: [emulator-results]
@@ -15,6 +16,7 @@ jobs:
     timeout-minutes: 45
     env:
       IMAGE: system-images;android-34;default;x86_64
+      APK: ${{ startsWith(github.ref, 'refs/heads/signed/') && 'dist/raff.apk' || 'app/build/outputs/apk/debug/app-debug.apk' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -25,6 +27,7 @@ jobs:
         with:
           gradle-version: '9.6.0'
       - name: Build
+        if: ${{ !startsWith(github.ref, 'refs/heads/signed/') }}
         run: gradle :app:assembleDebug --console=plain -q
       - name: Start three emulators
         run: |
@@ -65,7 +68,7 @@ jobs:
           done
           exit 1
       - name: Exchange messages
-        run: python3 tools/emulator_test.py app/build/outputs/apk/debug/app-debug.apk emulator-5554 emulator-5556 emulator-5558
+        run: python3 tools/emulator_test.py "$APK" emulator-5554 emulator-5556 emulator-5558
       - name: Results
         if: always()
         run: cat emulator-out/results.md >> "$GITHUB_STEP_SUMMARY" || true
@@ -79,3 +82,39 @@ jobs:
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "Emulator run ${{ github.run_number }} of ${{ github.sha }}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" emulator-results
+
+  publish:
+    needs: three-phones
+    if: startsWith(github.ref, 'refs/heads/signed/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Check the signature with Android's own tool
+        id: apk
+        run: |
+          TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$TOOLS/apksigner" verify --verbose --print-certs --min-sdk-version 26 dist/raff.apk | tee certs.txt
+          grep -qi "certificate SHA-256 digest: $(cat release-cert.sha256)" certs.txt
+          "$TOOLS/aapt2" dump badging dist/raff.apk > badging.txt
+          grep -E '^package|Sdk|debuggable' badging.txt || true
+          grep -q "^package: name='app.raff.messenger'" badging.txt
+          grep -qE "^(sdkVersion|minSdkVersion):'26'" badging.txt
+          ! grep -q debuggable badging.txt
+          VERSION="$(sed -nE "s/^package:.*versionName='([^']+)'.*/\1/p" badging.txt)"
+          mv dist/raff.apk "raff-$VERSION.apk"
+          sha256sum "raff-$VERSION.apk" | tee SHA256SUMS.txt
+          sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHA256@/$(cut -d' ' -f1 SHA256SUMS.txt)/" -e "s/@CERT@/$(cat release-cert.sha256)/" tools/release-notes.md > notes.md
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "source=$(git rev-parse HEAD^)" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.apk.outputs.version }}
+          target_commitish: ${{ steps.apk.outputs.source }}
+          name: رف ${{ steps.apk.outputs.version }}
+          body_path: notes.md
+          files: |
+            raff-${{ steps.apk.outputs.version }}.apk
+            SHA256SUMS.txt

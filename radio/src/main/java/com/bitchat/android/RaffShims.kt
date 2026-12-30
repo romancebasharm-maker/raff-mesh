@@ -1,5 +1,5 @@
 /*
- * Small stand-ins for the parts of bitchat's app that its two transports call.
+ * RAFF's own stand-ins for the parts of bitchat's app that its Bluetooth mesh calls.
  * RAFF has its own storage, screens and notifications, so most of them do nothing.
  */
 package com.bitchat.android.services
@@ -14,22 +14,15 @@ object NicknameProvider {
         nickname.ifBlank { myPeerID }
 }
 
-/** Lets each private message through once; public chat is not part of RAFF. */
-internal object IncomingMessageAdmission {
-    private val seen = object : LinkedHashMap<String, Unit>() {
-        override fun removeEldestEntry(eldest: Map.Entry<String, Unit>) = size > 5_000
-    }
-
-    @Synchronized
-    fun admitToAppState(message: BitchatMessage): Boolean =
-        message.isPrivate && seen.put("${message.senderPeerID}:${message.id}", Unit) == null
+object AppStateStore {
+    fun setPeers(ids: List<String>) = Unit
+    fun addPublicMessage(msg: BitchatMessage) = Unit
+    fun addPrivateMessage(peerID: String, msg: BitchatMessage) = Unit
+    fun addChannelMessage(channel: String, msg: BitchatMessage) = Unit
 }
 
-/** bitchat's internet routing. Never present here. */
+/** Internet routing. Never present here. */
 class MessageRouter private constructor() {
-    fun onSessionEstablished(peerID: String) = Unit
-    fun onPeersUpdated(peers: List<String>) = Unit
-    fun onMessageAcknowledged(messageID: String, peerID: String) = Unit
     fun sendReadReceipt(receipt: ReadReceipt, toPeerID: String) = Unit
 
     companion object {

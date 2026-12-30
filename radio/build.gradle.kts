@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.parcelize)
 }
 
 android {
@@ -18,9 +19,12 @@ android {
 kotlin.compilerOptions.languageVersion = org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_4
 
 dependencies {
-    api(project(":core:mesh"))
     api(project(":carry"))
+    implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.process)
+    implementation(libs.androidx.security.crypto)
     implementation(libs.bouncycastle)
+    implementation(libs.gson)
     testImplementation(libs.junit)
 }

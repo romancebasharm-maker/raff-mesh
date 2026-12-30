@@ -5,4 +5,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "raff-mesh"
-include(":app", ":carry", ":radio", ":core:domain", ":core:mesh")
+include(":app", ":carry", ":radio", ":site")

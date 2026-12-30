@@ -3,6 +3,7 @@
 1. A and C find each other, A adds C and sends a message; C gets it and A sees the receipt.
 2. C's app is closed. A writes again, B takes a copy, A's app is closed, C comes back:
    the message can only come from B.
+3. C's Bluetooth is switched off and on: messages still arrive.
 """
 import os
 import re
@@ -15,7 +16,7 @@ import xml.etree.ElementTree as ET
 
 APP = "app.raff.messenger"
 PERMISSIONS = """ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION BLUETOOTH_SCAN BLUETOOTH_ADVERTISE
-BLUETOOTH_CONNECT NEARBY_WIFI_DEVICES POST_NOTIFICATIONS""".split()
+BLUETOOTH_CONNECT POST_NOTIFICATIONS""".split()
 OUT = "emulator-out"
 
 
@@ -67,7 +68,7 @@ class Phone:
     def rows(self, sql):
         with tempfile.TemporaryDirectory() as d:
             for suffix in ("", "-wal"):
-                data = self.adb("exec-out", "run-as", APP, "cat", f"databases/raff.db{suffix}")
+                data = self.adb("exec-out", "cat", f"/data/data/{APP}/databases/raff.db{suffix}")
                 with open(f"{d}/raff.db{suffix}", "wb") as f:
                     f.write(data)
             db = sqlite3.connect(f"{d}/raff.db")
@@ -96,6 +97,8 @@ def wait(what, check, timeout):
 
 def run(a, b, c, apk, table):
     for p in (a, b, c):
+        p.adb("root")  # the signed build is not debuggable, so its database is read as root
+        p.adb("wait-for-device")
         p.shell("settings put global hide_error_dialogs 1; wm density 320; for s in window_animation_scale "
                 "transition_animation_scale animator_duration_scale; do settings put global $s 0; done")
         p.adb("install", "-r", apk, timeout=180, check=True)
@@ -160,6 +163,15 @@ def run(a, b, c, apk, table):
         raise RuntimeError(f"C has {count} messages instead of 2")
     for p in (a, b, c):
         p.save("3-carried")
+
+    c.shell("cmd bluetooth_manager disable")
+    time.sleep(15)
+    c.shell("cmd bluetooth_manager enable")
+    a.tap(lambda n: n.get("text", "").startswith("C"), "open chat with C again")
+    a.type("again")
+    a.tap_text("ابعت")
+    got = wait("C receives after Bluetooth was off", lambda: c.rows("SELECT 1 FROM messages WHERE mine = 0 AND text = 'again'"), 300)
+    table.append(("رسالة بعد قفل بلوتوث C وفتحه", "وصلت", got))
 
 
 def main():

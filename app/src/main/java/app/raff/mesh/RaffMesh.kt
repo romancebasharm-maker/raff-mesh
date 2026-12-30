@@ -10,6 +10,8 @@ import app.raff.carry.TransportListener
 import app.raff.radio.NoiseSealer
 import app.raff.radio.RadioPeer
 import app.raff.radio.RaffRadio
+import app.raff.site.Login
+import app.raff.site.RaffSite
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +31,8 @@ class RaffMesh private constructor(private val context: Context) {
     private val worker = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + worker)
     val dao = RaffDb.open(context).dao()
+    val account = AccountStore(context)
+    val site = RaffSite(BuildConfig.SITE_URL)
 
     private val _peers = MutableStateFlow<List<RadioPeer>>(emptyList())
     val peers: StateFlow<List<RadioPeer>> = _peers
@@ -65,8 +69,7 @@ class RaffMesh private constructor(private val context: Context) {
     fun start() {
         scope.launch { lifecycle.withLock {
             if (node == null) {
-                // bitchat's services observe the app lifecycle, which only the main thread may do.
-                val (address, privateKey) = withContext(Dispatchers.Main) { RaffRadio.identity(context) }
+                val (address, privateKey) = RaffRadio.identity(context)
                 val transport = RadioTransport(address)
                 contactKeys = dao.contactsNow().map { it.key }.toSet()
                 node = CarryNode(
@@ -94,6 +97,7 @@ class RaffMesh private constructor(private val context: Context) {
                 }
             }
             withContext(Dispatchers.Main) { radio?.start(name) }
+            SyncWorker.schedule(context)
         } }
     }
 
@@ -102,7 +106,34 @@ class RaffMesh private constructor(private val context: Context) {
             if (dao.contact(peer.key) == null) dao.saveContact(Contact(peer.key, peer.name))
             contactKeys = contactKeys + peer.key
             hall.value.takeIf { it.isNotEmpty() }?.let { node?.send(peer.key, it, Kind.HALL) }
+            tellAccount(peer.key)
         }
+    }
+
+    /** Works without internet too, except for the sign-in itself. */
+    suspend fun signIn(email: String, password: String, code: String?): Login {
+        val answer = withContext(Dispatchers.IO) { site.login(email, password, code) }
+        if (answer is Login.Done) withContext(worker) {
+            account.save(answer.session)
+            dao.claim(answer.session.accountId)
+            dao.writtenTo().forEach { tellAccount(it.key) }
+            SyncWorker.schedule(context)
+        }
+        return answer
+    }
+
+    fun signOut() {
+        val session = account.current.value?.session
+        account.clear()
+        if (session != null) scope.launch(Dispatchers.IO) { site.logout(session) }
+    }
+
+    /** Friends need our account number to upload their messages to us. Only those we chose to talk to get it. */
+    private fun tellAccount(to: String) {
+        val mine = account.current.value ?: return
+        val contact = dao.contact(to) ?: return
+        if (contact.told == mine.id) return
+        if (node?.send(to, "${mine.id}\n${mine.name}", Kind.ACCOUNT) != null) dao.saveContact(contact.copy(told = mine.id))
     }
 
     fun send(to: String, text: String) {
@@ -110,7 +141,8 @@ class RaffMesh private constructor(private val context: Context) {
         if (body.isEmpty()) return
         scope.launch {
             val id = node?.send(to, body) ?: return@launch
-            dao.addMessage(ChatMessage(id = id, peer = to, mine = true, text = body, sentAt = System.currentTimeMillis(), read = true))
+            dao.addMessage(ChatMessage(id = id, peer = to, mine = true, text = body, sentAt = System.currentTimeMillis(), read = true, owner = account.current.value?.id ?: 0))
+            tellAccount(to)
             SyncWorker.schedule(context)
         }
     }
@@ -138,6 +170,11 @@ class RaffMesh private constructor(private val context: Context) {
         contactKeys = contactKeys + d.from
         when (d.kind) {
             Kind.HALL -> if (d.sentAtMs >= contact.hallAt) dao.saveContact(contact.copy(hall = d.text.take(40), hallAt = d.sentAtMs))
+            Kind.ACCOUNT -> {
+                val id = d.text.substringBefore('\n').toIntOrNull()?.takeIf { it > 0 } ?: return
+                dao.saveContact(contact.copy(account = id, accountName = d.text.substringAfter('\n', "").take(60)))
+                SyncWorker.schedule(context)
+            }
             Kind.TEXT -> {
                 dao.saveContact(contact)
                 if (dao.hasMessage(d.id) > 0) return
@@ -145,7 +182,6 @@ class RaffMesh private constructor(private val context: Context) {
                     ChatMessage(id = d.id, peer = d.from, mine = false, text = d.text, sentAt = d.sentAtMs, read = openChat == d.from)
                 )
                 if (openChat != d.from) Notices.message(context, contact, d.text)
-                SyncWorker.schedule(context)
             }
         }
     }

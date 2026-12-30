@@ -13,9 +13,8 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.2.$versionCode"
-        // Empty until RAFF's server has a sync endpoint; messages then stay queued on the phone.
-        buildConfigField("String", "SYNC_URL", "\"${System.getenv("RAFF_SYNC_URL") ?: ""}\"")
+        versionName = "0.3.$versionCode"
+        buildConfigField("String", "SITE_URL", "\"${System.getenv("RAFF_SITE_URL") ?: "https://raffbooks.duckdns.org"}\"")
     }
 
     signingConfigs.getByName("debug") {
@@ -40,6 +39,8 @@ android {
 
 dependencies {
     implementation(project(":radio"))
+    implementation(project(":site"))
+    implementation(libs.androidx.security.crypto)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)

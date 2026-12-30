@@ -2,7 +2,8 @@ package app.raff.carry
 
 import kotlinx.serialization.Serializable
 
-enum class Kind { TEXT, HALL }
+/** Sent as numbers, so new kinds go at the end. */
+enum class Kind { TEXT, HALL, ACCOUNT }
 
 /**
  * One unit on the air. Phones that carry it see the addresses, never the [body].

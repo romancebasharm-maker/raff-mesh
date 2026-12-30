@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches-ignore: [emulator-results]
+    branches-ignore: [emulator-results, 'signed/**']
   workflow_dispatch:
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          gradle :carry:test :radio:testDebugUnitTest :app:assembleDebug --continue --console=plain 2>&1 | tee build.log
+          gradle :carry:test :site:test :radio:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:bundleRelease --continue --console=plain 2>&1 | tee build.log
 
       - name: Show what failed
         if: failure()
@@ -47,11 +47,15 @@ jobs:
           name: raff-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Attach the APK to a release
+      # The release key is not here: these are signed on the owner's machine (tools/sign.sh).
+      - name: Attach the unsigned builds to a test release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           name: build ${{ github.run_number }}
           prerelease: true
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/outputs/bundle/release/app-release.aab

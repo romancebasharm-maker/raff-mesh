@@ -32,8 +32,6 @@ class RaffMesh private constructor(private val context: Context) {
 
     private val _peers = MutableStateFlow<List<RadioPeer>>(emptyList())
     val peers: StateFlow<List<RadioPeer>> = _peers
-    private val _running = MutableStateFlow(false)
-    val running: StateFlow<Boolean> = _running
 
     /** The conversation on screen, so it does not raise notifications. */
     @Volatile var openChat: String? = null
@@ -96,14 +94,6 @@ class RaffMesh private constructor(private val context: Context) {
                 }
             }
             withContext(Dispatchers.Main) { radio?.start(name) }
-            _running.value = true
-        } }
-    }
-
-    fun stop() {
-        scope.launch { lifecycle.withLock {
-            withContext(Dispatchers.Main) { radio?.stop() }
-            _running.value = false
         } }
     }
 

@@ -33,18 +33,37 @@ jobs:
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$SDK/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup # room for three data partitions
           mkdir -p emulator-out
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           for i in 0 1 2; do
             echo no | "$SDK/avdmanager" create avd -n "phone$i" -k "$IMAGE" -d pixel_4 --force > /dev/null
+            sed -i '/^disk.dataPartition.size/d' "$ANDROID_AVD_HOME/phone$i.avd/config.ini"
+            echo 'disk.dataPartition.size=2G' >> "$ANDROID_AVD_HOME/phone$i.avd/config.ini"
+          done
+          df -h / ; free -m
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" start-server
+          for i in 0 1 2; do
             nohup "$ANDROID_HOME/emulator/emulator" -avd "phone$i" -port $((5554 + 2 * i)) -memory 2048 -cores 2 \
-              -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+              -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
               > "emulator-out/emulator$i.txt" 2>&1 &
           done
-          for i in 0 1 2; do
-            s="emulator-$((5554 + 2 * i))"
-            timeout 600 "$ANDROID_HOME/platform-tools/adb" -s "$s" wait-for-device shell \
-              'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          for n in $(seq 60); do
+            up=0
+            for i in 0 1 2; do
+              [ "$(timeout 5 "$adb" -s "emulator-$((5554 + 2 * i))" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && up=$((up + 1)) || true
+            done
+            echo "$((n * 5))s: $up of 3 up"
+            [ $up = 3 ] && exit 0
+            sleep 5
           done
+          "$adb" devices -l
+          for i in 0 1 2; do
+            echo "::error::phone$i: $(grep -v '^$' "emulator-out/emulator$i.txt" | tail -25 | cut -c1-200 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          done
+          exit 1
       - name: Exchange messages
         run: python3 tools/emulator_test.py app/build/outputs/apk/debug/app-debug.apk emulator-5554 emulator-5556 emulator-5558
       - name: Results
@@ -54,6 +73,7 @@ jobs:
         if: always()
         run: |
           cd emulator-out
+          shopt -s nullglob
           for f in log-*.txt; do grep -aE ' [EWF] |Raff|Mesh|Aware|Gatt|Noise|app.raff' "$f" | tail -4000 > "short-$f" || true; rm "$f"; done
           git init -q -b emulator-results
           git add -A

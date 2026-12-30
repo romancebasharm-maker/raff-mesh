@@ -127,8 +127,8 @@ data class PrivateMessagePacket(
         val messageIDData = messageID.toByteArray(Charsets.UTF_8)
         val contentData = content.toByteArray(Charsets.UTF_8)
         
-        // Check size limits (TLV length field is 1 byte = max 255)
-        if (messageIDData.size > 255 || contentData.size > 255) {
+        // RAFF: a sealed message is longer than 255 bytes, so content comes last and runs to the end of the data
+        if (messageIDData.size > 255) {
             return null
         }
         
@@ -139,9 +139,8 @@ data class PrivateMessagePacket(
         result.add(messageIDData.size.toByte())
         result.addAll(messageIDData.toList())
         
-        // TLV for content
+        // RAFF: type and value, no length
         result.add(TLVType.CONTENT.value.toByte())
-        result.add(contentData.size.toByte())
         result.addAll(contentData.toList())
         
         return result.toByteArray()
@@ -156,15 +155,19 @@ data class PrivateMessagePacket(
             var messageID: String? = null
             var content: String? = null
             
-            while (offset + 2 <= data.size) {
+            while (offset + 1 <= data.size) {
                 // Read TLV type
                 val typeValue = data[offset].toUByte()
                 val type = TLVType.fromValue(typeValue) ?: return null
                 offset += 1
                 
-                // Read TLV length
-                val length = data[offset].toUByte().toInt()
-                offset += 1
+                // Read TLV length. RAFF: content has none, it is the rest of the data
+                val length = if (type == TLVType.CONTENT) {
+                    data.size - offset
+                } else {
+                    if (offset >= data.size) return null
+                    data[offset++].toUByte().toInt()
+                }
                 
                 // Check bounds
                 if (offset + length > data.size) return null

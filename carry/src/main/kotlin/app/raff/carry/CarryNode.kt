@@ -73,7 +73,8 @@ class CarryNode(
         // Mail of others keeps slowing down so a busy hall is not flooded; the sender's own does not.
         retry.delay = if (p.from == me) minOf(retry.delay * 2, 10 * retryMs) else retry.delay * 2
         retry.at = now + retry.delay
-        peers.forEach { offer(p, it) }
+        // No receipt although the recipient looks present: the radio may be wrong, so let others carry it too.
+        peers.forEach { offer(p, it, trustRadio = false) }
     }
 
     @Synchronized
@@ -166,10 +167,10 @@ class CarryNode(
         peers.filter { it != except }.forEach { offer(p, it) }
     }
 
-    private fun offer(p: Packet, peer: String) {
+    private fun offer(p: Packet, peer: String, trustRadio: Boolean = true) {
         if (p.ttl <= 0 || p.to == me || peer == p.from) return
         if (peer != p.to) {
-            if (p.to in peers) return
+            if (trustRadio && p.to in peers) return
             val handed = handedTo.getOrPut(p.id) { HashSet() }
             if (peer !in handed && handed.size >= maxHandovers) return
             handed.add(peer)

@@ -69,6 +69,24 @@ class CarryTest {
         repeat((forMs / 10_000).toInt()) { net.run(10_000); phones.forEach { it.node.tick() } }
     }
 
+    @Test fun `others carry it when the recipient only looks present`() {
+        val phones = phones("A", "B", "C")
+        val (a, b, c) = phones
+        net.connect("A", "B"); net.connect("A", "C")
+        net.run()
+        net.lose = { _, to -> to == "C" } // C was closed, but A's radio still lists it for minutes
+        a.node.send("C", "m")
+        runTicking(phones, 40_000)
+        net.disconnect("A", "B")
+        net.lose = { _, _ -> false }
+        net.disconnect("A", "C")
+        net.connect("B", "C")
+        net.run()
+        row("المستلم مقفول والراديو لسه شايفه", 1, c)
+        assertEquals(listOf("m"), c.texts)
+        assertEquals(emptyList(), b.texts)
+    }
+
     @Test fun `a packet lost while phones stay connected is sent again`() {
         val phones = line("A", "B", "C")
         var losses = 1

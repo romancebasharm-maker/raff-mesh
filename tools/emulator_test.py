@@ -13,7 +13,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
-APP = "app.raff.mesh"
+APP = "app.raff.messenger"
 PERMISSIONS = """ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION BLUETOOTH_SCAN BLUETOOTH_ADVERTISE
 BLUETOOTH_CONNECT NEARBY_WIFI_DEVICES POST_NOTIFICATIONS""".split()
 OUT = "emulator-out"
@@ -59,7 +59,7 @@ class Phone:
         time.sleep(1)
 
     def launch(self):
-        self.shell(f"am start -W -n {APP}/.MainActivity")
+        self.shell(f"am start -W -n {APP}/app.raff.mesh.MainActivity")
 
     def close(self):
         self.shell(f"am force-stop {APP}")

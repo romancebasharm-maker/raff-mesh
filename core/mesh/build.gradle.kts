@@ -15,6 +15,9 @@ android {
     defaultConfig { consumerProguardFiles("consumer-rules.pro") }
 }
 
+// bitchat's code targets Kotlin 2.4; 2.5 turned some of its warnings into errors.
+kotlin.compilerOptions.languageVersion = org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_4
+
 dependencies {
     api(project(":core:domain"))
     api(libs.kotlinx.coroutines.android)

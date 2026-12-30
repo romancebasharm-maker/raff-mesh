@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 
-/** Against RAFF's own server code (tools/test_site.py), not a stand-in. Skipped when RAFF_TEST_SITE is not set. */
+/** Against RAFF's own server code run on the developer's machine, not a stand-in. Skipped when RAFF_TEST_SITE is not set. */
 @EnabledIfEnvironmentVariable(named = "RAFF_TEST_SITE", matches = "http.+")
 class RealSiteTest {
     private val site = RaffSite(System.getenv("RAFF_TEST_SITE").orEmpty().ifEmpty { "http://localhost" })

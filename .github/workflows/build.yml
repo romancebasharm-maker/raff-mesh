@@ -47,7 +47,7 @@ jobs:
           name: raff-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      # The release key is not here: these are signed on the owner's machine (tools/sign.sh).
+      # The release key is not here: these are signed on the owner's machine (tools/Sign.java).
       - name: Attach the unsigned builds to a test release
         uses: softprops/action-gh-release@v2
         with:

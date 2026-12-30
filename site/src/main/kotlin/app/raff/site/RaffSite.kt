@@ -82,7 +82,7 @@ class RaffSite(baseUrl: String) {
 
     private fun request(path: String) = Request.Builder().url(base.newBuilder().addPathSegments(path).build())
 
-    /** The site refuses a signed-in write that lacks its own token (app/csrf.py). */
+    /** The site refuses a signed-in write that lacks its own token. */
     private fun write(path: String, session: Session): Request.Builder = call(request("api/csrf")) { answer ->
         val token = json.decodeFromString<Token>(answer.body.string()).token
         request(path)

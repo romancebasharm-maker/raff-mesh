@@ -98,7 +98,7 @@ class RaffSiteTest {
     }
 
     @Test fun `messages stay queued while the site cannot take them`() {
-        // 404 is what the live site answers until PR 480 is deployed.
+        // 404 is what the site answers until its sync endpoint is deployed.
         for (code in listOf(403, 404, 405, 422, 429, 500, 503)) assertEquals(Upload.TryLater, uploadGets(json("{}", code)), "$code")
         assertEquals(Upload.TryLater, uploadGets(MockResponse(body = "<html>")))
         server.close()

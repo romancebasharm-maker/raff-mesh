@@ -1,36 +1,53 @@
 plugins {
-    id("com.android.application") version "8.7.3"
-    id("org.jetbrains.kotlin.android") version "2.4.10"
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
 }
 
 android {
     namespace = "app.raff.mesh"
-    compileSdk = 34
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "app.raff.mesh"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        targetSdk = 37
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "0.2.$versionCode"
+        // Empty until RAFF's server has a sync endpoint; messages then stay queued on the phone.
+        buildConfigField("String", "SYNC_URL", "\"${System.getenv("RAFF_SYNC_URL") ?: ""}\"")
     }
 
-    buildTypes {
-        release { isMinifyEnabled = false }
+    signingConfigs.getByName("debug") {
+        // Shared test key, so a newer test APK installs over an older one. Never for the store.
+        storeFile = file("test.keystore")
+        storePassword = "android"
+        keyAlias = "raff-test"
+        keyPassword = "android"
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
-
-    buildFeatures { buildConfig = false }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1,versions/9/OSGI-INF/MANIFEST.MF}"
+    lint { abortOnError = false }
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("androidx.webkit:webkit:1.11.0")
-    implementation("com.google.android.gms:play-services-nearby:19.5.1")
+    implementation(project(":radio"))
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+    implementation(libs.androidx.work.runtime)
 }

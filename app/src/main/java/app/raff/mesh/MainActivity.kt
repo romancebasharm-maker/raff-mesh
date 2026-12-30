@@ -1,216 +1,304 @@
 package app.raff.mesh
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
-import android.text.InputType
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import app.raff.radio.RadioPeer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 
-/**
- * رسائل رف من غير إنترنت.
- *
- * الشاشة دي قائمة المحادثات. الكود اللي فوق (مثلاً `raff-4821`) هو عنوان
- * الجهاز على الشبكة: الطرف التاني بيكتبه ويبدأ محادثة. اللي حواليك بيظهروا
- * في القائمة تحت، فتقدر تبدأ معاهم على طول.
- */
-class MainActivity : AppCompatActivity() {
+private val Wine = Color(0xFF7A1F2B)
+private val Rose = Color(0xFFD97B8C)
+private val Paper = Color(0xFFF6F0E3)
+private val Ink = Color(0xFF463D35)
+private val Night = Color(0xFF171313)
+private val Reachable = Color(0xFF2E8B57)
 
-    companion object {
-        @Volatile
-        var store: Store? = null
-        @Volatile
-        var mesh: MeshManager? = null
-    }
-
-    private lateinit var db: Store
-    private lateinit var status: TextView
-    private lateinit var myCode: TextView
-    private lateinit var threads: LinearLayout
-    private lateinit var nearby: LinearLayout
-    private val myId: String = "u-" + UUID.randomUUID().toString().take(8)
-    private val myCodeValue: String = "raff-" + (1000..9999).random()
-
-    private val askPermissions =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { startMesh() }
+class MainActivity : ComponentActivity() {
+    private var chat by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        db = Store(this)
-        store = db
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(28, 44, 28, 20)
-        }
-
-        val title = TextView(this).apply { text = "رسائل رف — من غير إنترنت"; textSize = 20f }
-        myCode = TextView(this).apply {
-            text = "كودك: $myCodeValue"
-            textSize = 16f
-            setPadding(0, 8, 0, 4)
-        }
-        status = TextView(this).apply {
-            text = "بندوّر على موبايلات حوالينك…"
-            textSize = 13f
-            setPadding(0, 0, 0, 12)
-        }
-
-        val newChat = Button(this).apply {
-            text = "محادثة جديدة بكود"
-            setOnClickListener { askCode() }
-        }
-
-        threads = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        nearby = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply { addView(threads) }
-
-        root.addView(title)
-        root.addView(myCode)
-        root.addView(status)
-        root.addView(newChat)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(TextView(this).apply { text = "حواليك"; textSize = 14f; setPadding(0, 10, 0, 6) })
-        root.addView(nearby)
-        setContentView(root)
-
-        askForPermissions()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        render()
-    }
-
-    private fun askForPermissions() {
-        val wanted = mutableListOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-        )
-        if (Build.VERSION.SDK_INT >= 31) {
-            wanted += Manifest.permission.BLUETOOTH_SCAN
-            wanted += Manifest.permission.BLUETOOTH_ADVERTISE
-            wanted += Manifest.permission.BLUETOOTH_CONNECT
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            wanted += Manifest.permission.NEARBY_WIFI_DEVICES
-            wanted += Manifest.permission.POST_NOTIFICATIONS
-        }
-        val missing = wanted.filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }
-        if (missing.isEmpty()) startMesh() else askPermissions.launch(missing.toTypedArray())
-    }
-
-    private fun startMesh() {
-        if (mesh != null) return
-        val manager = MeshManager(
-            applicationContext,
-            onEvent = { text -> runOnUiThread { status.text = text } },
-            onPeers = { peers ->
-                runOnUiThread {
-                    nearby.removeAllViews()
-                    if (peers.isEmpty()) {
-                        nearby.addView(TextView(this).apply { text = "مفيش حد قريب لسه"; textSize = 13f })
-                    }
-                    for ((id, label) in peers) {
-                        nearby.addView(Button(this).apply {
-                            text = "ابدأ محادثة مع $label"
-                            setOnClickListener { openThread(id, label) }
-                        })
-                    }
-                }
-            },
-            onEnvelope = { env, _ ->
-                if (env.to == myCodeValue || env.to == myId) {
-                    val fresh = db.insert(env, mine = false)
-                    if (fresh) runOnUiThread { render() }
-                }
-            },
-        )
-        manager.name = myCodeValue
-        manager.start()
-        mesh = manager
-    }
-
-    private fun askCode() {
-        val field = EditText(this).apply {
-            hint = "كود الطرف التاني (raff-1234)"
-            inputType = InputType.TYPE_CLASS_TEXT
-        }
-        AlertDialog.Builder(this)
-            .setTitle("محادثة جديدة")
-            .setView(field)
-            .setPositiveButton("ابدأ") { _, _ ->
-                val code = field.text.toString().trim()
-                if (code.isNotEmpty()) openThread(code, code)
+        enableEdgeToEdge()
+        chat = savedInstanceState?.getString(EXTRA_PEER) ?: intent.getStringExtra(EXTRA_PEER)
+        val mesh = RaffMesh.get(this)
+        setContent {
+            val colors = if (isSystemInDarkTheme()) {
+                darkColorScheme(
+                    primary = Rose, onPrimary = Night, background = Night, onBackground = Paper,
+                    surface = Night, onSurface = Paper, surfaceVariant = Color(0xFF2A2222), onSurfaceVariant = Paper,
+                )
+            } else {
+                lightColorScheme(
+                    primary = Wine, onPrimary = Color.White, background = Paper, onBackground = Ink,
+                    surface = Paper, onSurface = Ink, surfaceVariant = Color(0xFFEBE1CC), onSurfaceVariant = Ink,
+                )
             }
-            .setNegativeButton("إلغاء", null)
-            .show()
-    }
-
-    private fun openThread(peerId: String, peerName: String) {
-        startActivity(
-            Intent(this, ThreadActivity::class.java)
-                .putExtra(ThreadActivity.EXTRA_PEER_ID, peerId)
-                .putExtra(ThreadActivity.EXTRA_PEER_NAME, peerName)
-                .putExtra(ThreadActivity.EXTRA_MY_ID, myId)
-                .putExtra(ThreadActivity.EXTRA_MY_CODE, myCodeValue)
-        )
-    }
-
-    private fun render() {
-        threads.removeAllViews()
-        val rows = db.threads()
-        status.text = "متصل: ${mesh?.peerCount() ?: 0} · رسايل: ${db.totalMessages()} · للرفع: ${db.pending()}"
-        if (rows.isEmpty()) {
-            threads.addView(TextView(this).apply {
-                text = "مفيش محادثات. اكتب كود اللي عايز تكلمه، أو اختار حد من «حواليك»."
-                textSize = 15f
-                setPadding(0, 18, 0, 18)
-            })
-            return
-        }
-        val time = SimpleDateFormat("HH:mm", Locale("ar", "EG"))
-        for (row in rows) {
-            threads.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, 12, 0, 14)
-                setOnClickListener { openThread(row.peerId, row.peerName) }
-                addView(TextView(this@MainActivity).apply {
-                    text = row.peerName.ifEmpty { row.peerId } +
-                        " · " + time.format(Date(row.lastAt)) +
-                        if (row.unread > 0) " · جديد" else ""
-                    textSize = 13f
-                })
-                addView(TextView(this@MainActivity).apply {
-                    text = row.lastBody
-                    textSize = 16f
-                    setPadding(0, 4, 0, 0)
-                })
-            })
+            MaterialTheme(colorScheme = colors) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Box(Modifier.systemBarsPadding().imePadding()) {
+                            val open = chat
+                            if (open == null) Home(mesh) { chat = it } else Chat(mesh, open) { chat = null }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        if (isFinishing) {
-            mesh?.stop()
-            mesh = null
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(EXTRA_PEER)?.let { chat = it }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(EXTRA_PEER, chat)
+    }
+
+    companion object {
+        const val EXTRA_PEER = "peer"
+    }
+}
+
+@Composable
+private fun Home(mesh: RaffMesh, openChat: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var name by remember { mutableStateOf(mesh.name) }
+    var granted by remember { mutableStateOf(Permissions.radioGranted(context)) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        granted = Permissions.radioGranted(context)
+    }
+    LifecycleResumeEffect(Unit) {
+        granted = Permissions.radioGranted(context)
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(name, granted) {
+        if (name.isNotEmpty() && granted) MeshService.start(context)
+    }
+
+    if (name.isEmpty()) {
+        Welcome { mesh.name = it; name = mesh.name }
+        return
+    }
+
+    val contacts by mesh.dao.contacts().collectAsState(emptyList())
+    val messages by mesh.dao.messages().collectAsState(emptyList())
+    val peers by mesh.peers.collectAsState()
+    val hall by mesh.hall.collectAsState()
+    val friendKeys = contacts.map { it.key }.toSet()
+    val strangers = peers.filter { it.key !in friendKeys }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp)) {
+        item {
+            Text("رف", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Text(
+                when {
+                    !granted -> "محتاجين إذن البلوتوث عشان نبدأ"
+                    peers.isEmpty() -> "بندوّر على ناس قريبة منك"
+                    else -> "${peers.size} قريبين منك دلوقتي"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(16.dp))
+        }
+        if (!granted) item {
+            Text("رف بيستخدم البلوتوث والواي فاي عشان الرسايل تعدّي من موبايل لموبايل. أندرويد بيطلب إذن الموقع عشان كده، ورف ما بيقراش مكانك.")
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { ask.launch(Permissions.all) }) { Text("اسمح بالاتصال") }
+            TextButton(onClick = {
+                context.startActivity(
+                    Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
+                )
+            }) { Text("افتح إعدادات التطبيق") }
+            Spacer(Modifier.height(16.dp))
+        }
+        item {
+            Title("أنا في")
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HALLS.forEach { FilterChip(selected = hall == it, onClick = { mesh.shareHall(it) }, label = { Text(it) }) }
+            }
+            Text("بيوصل لأصحابك بس", style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(16.dp))
+            Title("أصحابك")
+            if (contacts.isEmpty()) Text("ضيف حد من القريبين منك تحت، وابعتله حتى بعد ما يبعد.")
+        }
+        items(contacts.sortedByDescending { c -> messages.lastOrNull { it.peer == c.key }?.row ?: 0 }, key = { it.key }) { c ->
+            val last = messages.lastOrNull { it.peer == c.key }
+            val unread = messages.count { it.peer == c.key && !it.read }
+            Line(
+                name = c.name,
+                near = peers.any { it.key == c.key },
+                detail = last?.text ?: c.hall.ifEmpty { "مفيش رسايل لسه" },
+                aside = c.hall,
+                badge = unread,
+            ) { openChat(c.key) }
+        }
+        item {
+            Spacer(Modifier.height(20.dp))
+            Title("قريبين منك")
+            if (strangers.isEmpty()) Text("هيظهروا هنا أول ما حد فاتح رف يقرّب منك.")
+        }
+        items(strangers, key = { "near-" + it.key }) { p: RadioPeer ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(p.name.ifBlank { "قارئ" }, fontWeight = FontWeight.Medium)
+                    Text("كود ${p.key.take(4)}", style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { mesh.addFriend(p) }) { Text("ضيف صاحب") }
+            }
+        }
+    }
+}
+
+private val HALLS = listOf("صالة 1", "صالة 2", "صالة 3", "صالة 4", "صالة 5", "برّه الصالات")
+
+@Composable
+private fun Welcome(done: (String) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
+        Text("رسايل رف من غير نت", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(8.dp))
+        Text("رسالتك بتعدّي من موبايل لموبايل لحد ما توصل لصاحبك.")
+        Spacer(Modifier.height(24.dp))
+        OutlinedTextField(text, { text = it.take(15) }, Modifier.fillMaxWidth(), label = { Text("اسمك اللي هيظهر للناس") }, singleLine = true)
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = { done(text) }, enabled = text.isNotBlank()) { Text("ابدأ") }
+    }
+}
+
+@Composable
+private fun Title(text: String) {
+    Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+private fun Line(name: String, near: Boolean, detail: String, aside: String, badge: Int, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(10.dp).background(if (near) Reachable else MaterialTheme.colorScheme.surfaceVariant, CircleShape))
+            Column(Modifier.weight(1f)) {
+                Text(if (near) "$name · قريب" else name, fontWeight = FontWeight.Medium)
+                Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (badge > 0) Text(
+                "$badge", color = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.background(MaterialTheme.colorScheme.primary, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp),
+            ) else if (aside.isNotEmpty()) Text(aside, style = MaterialTheme.typography.bodySmall)
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+    }
+}
+
+@Composable
+private fun Chat(mesh: RaffMesh, peer: String, close: () -> Unit) {
+    BackHandler(onBack = close)
+    val contacts by mesh.dao.contacts().collectAsState(emptyList())
+    val all by mesh.dao.messages().collectAsState(emptyList())
+    val peers by mesh.peers.collectAsState()
+    val contact = contacts.find { it.key == peer }
+    val messages = all.filter { it.peer == peer }
+    val list = rememberLazyListState()
+    var draft by rememberSaveable(peer) { mutableStateOf("") }
+    val time = remember { SimpleDateFormat("h:mm a", Locale("ar", "EG")) }
+
+    LifecycleResumeEffect(peer) {
+        mesh.openChat = peer
+        onPauseOrDispose { mesh.openChat = null }
+    }
+    LaunchedEffect(messages.size) {
+        mesh.markRead(peer)
+        if (messages.isNotEmpty()) list.scrollToItem(messages.lastIndex)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = close) { Text("رجوع") }
+            Column(Modifier.weight(1f)) {
+                Text(contact?.name.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                val near = if (peers.any { it.key == peer }) "قريب منك" else "مش قريب، رسايلك هتوصله مع اللي بيعدّوا"
+                Text(listOfNotNull(contact?.hall?.ifEmpty { null }, near).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(messages, key = { it.row }) { m ->
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = if (m.mine) Alignment.Start else Alignment.End) {
+                    Text(
+                        m.text,
+                        color = if (m.mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.widthIn(max = 300.dp)
+                            .background(if (m.mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                    )
+                    val state = if (!m.mine) "" else if (m.delivered) " · وصلت" else " · في الطريق"
+                    Text(time.format(Date(m.sentAt)) + state, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(draft, { draft = it.take(RaffMesh.MAX_TEXT) }, Modifier.weight(1f), placeholder = { Text("اكتب رسالة") }, maxLines = 4)
+            Button(onClick = { mesh.send(peer, draft); draft = "" }, enabled = draft.isNotBlank()) { Text("ابعت") }
         }
     }
 }

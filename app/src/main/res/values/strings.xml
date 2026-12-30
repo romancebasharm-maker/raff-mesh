@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">رف — شبكة المعرض</string>
+    <string name="app_name">رف</string>
+    <string name="channel_mesh">الاتصال القريب</string>
+    <string name="channel_messages">الرسايل</string>
+    <string name="mesh_on">رف شغال من غير نت</string>
+    <string name="mesh_on_detail">بيستقبل رسايلك وبيوصّل رسايل غيرك وهي مقفولة</string>
 </resources>

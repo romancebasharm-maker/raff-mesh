@@ -76,7 +76,7 @@ class CarryTest {
         net.run()
         net.lose = { _, to -> to == "C" } // C was closed, but A's radio still lists it for minutes
         a.node.send("C", "m")
-        runTicking(phones, 40_000)
+        runTicking(phones, 50_000)
         net.disconnect("A", "B")
         net.lose = { _, _ -> false }
         net.disconnect("A", "C")

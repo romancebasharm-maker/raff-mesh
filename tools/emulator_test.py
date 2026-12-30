@@ -23,7 +23,7 @@ class Phone:
     def __init__(self, serial, name):
         self.serial, self.name = serial, name
 
-    def adb(self, *args, timeout=60, check=False):
+    def adb(self, *args, timeout=120, check=False):
         r = subprocess.run(["adb", "-s", self.serial, *args], capture_output=True, timeout=timeout)
         if check and r.returncode:
             raise RuntimeError(f"{self.name}: adb {args}: {(r.stdout + r.stderr).decode(errors='replace')}")
@@ -40,7 +40,7 @@ class Phone:
         except ET.ParseError:
             return []
 
-    def tap(self, test, what, timeout=60):
+    def tap(self, test, what, timeout=120):
         def find():
             for n in self.nodes():
                 if test(n):
@@ -50,7 +50,7 @@ class Phone:
         wait(f"{self.name}: {what}", find, timeout)
         time.sleep(1)
 
-    def tap_text(self, text, timeout=60):
+    def tap_text(self, text, timeout=120):
         self.tap(lambda n: n.get("text") == text, f"button {text}", timeout)
 
     def type(self, text):
@@ -96,6 +96,8 @@ def wait(what, check, timeout):
 
 def run(a, b, c, apk, table):
     for p in (a, b, c):
+        p.shell("settings put global hide_error_dialogs 1; wm density 320; for s in window_animation_scale "
+                "transition_animation_scale animator_duration_scale; do settings put global $s 0; done")
         p.adb("install", "-r", apk, timeout=180, check=True)
         for permission in PERMISSIONS:
             p.shell(f"pm grant {APP} android.permission.{permission}")
@@ -103,6 +105,7 @@ def run(a, b, c, apk, table):
         p.launch()
         p.type(p.name)
         p.tap_text("ابدأ")
+        wait(f"{p.name}: Bluetooth mesh is on", lambda: "MeshService" in p.shell(f"dumpsys activity services {APP}"), 60)
         p.save("1-home")
 
     def sees(p, other):

@@ -54,7 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -122,7 +124,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Home(mesh: RaffMesh, openChat: (String) -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     var name by remember { mutableStateOf(mesh.name) }
     var granted by remember { mutableStateOf(Permissions.radioGranted(context)) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -162,7 +164,7 @@ private fun Home(mesh: RaffMesh, openChat: (String) -> Unit) {
             Spacer(Modifier.height(16.dp))
         }
         if (!granted) item {
-            Text("رف بيستخدم البلوتوث والواي فاي عشان الرسايل تعدّي من موبايل لموبايل. أندرويد بيطلب إذن الموقع عشان كده، ورف ما بيقراش مكانك.")
+            Text("رف بيستخدم البلوتوث والواي فاي عشان الرسايل تعدّي من موبايل لموبايل. أندرويد 12 وأقدم بيطلب إذن الموقع عشان كده، ورف ما بيقراش مكانك.")
             Spacer(Modifier.height(8.dp))
             Button(onClick = { ask.launch(Permissions.all) }) { Text("اسمح بالاتصال") }
             TextButton(onClick = {
@@ -214,6 +216,7 @@ private val HALLS = listOf("صالة 1", "صالة 2", "صالة 3", "صالة 4
 
 @Composable
 private fun Welcome(done: (String) -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
     var text by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
         Text("رسايل رف من غير نت", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
@@ -222,7 +225,7 @@ private fun Welcome(done: (String) -> Unit) {
         Spacer(Modifier.height(24.dp))
         OutlinedTextField(text, { text = it.take(15) }, Modifier.fillMaxWidth(), label = { Text("اسمك اللي هيظهر للناس") }, singleLine = true)
         Spacer(Modifier.height(12.dp))
-        Button(onClick = { done(text) }, enabled = text.isNotBlank()) { Text("ابدأ") }
+        Button(onClick = { keyboard?.hide(); done(text) }, enabled = text.isNotBlank()) { Text("ابدأ") }
     }
 }
 

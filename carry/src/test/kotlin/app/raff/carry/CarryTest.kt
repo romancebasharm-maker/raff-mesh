@@ -1,6 +1,7 @@
 package app.raff.carry
 
 import java.io.File
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -62,6 +63,42 @@ class CarryTest {
         row("تكرار: طريقين وكل حزمة مرتين", 1, c)
         assertEquals(listOf("once"), c.texts)
         assertEquals(1, a.receipts.size)
+    }
+
+    private fun runTicking(phones: List<Phone>, forMs: Long) {
+        repeat((forMs / 10_000).toInt()) { net.run(10_000); phones.forEach { it.node.tick() } }
+    }
+
+    @Test fun `a packet lost while phones stay connected is sent again`() {
+        val phones = line("A", "B", "C")
+        var losses = 1
+        net.lose = { from, _ -> from == "B" && losses-- > 0 }
+        phones[0].node.send("C", "hi")
+        runTicking(phones, 120_000)
+        assertEquals(listOf("hi"), phones[2].texts)
+        assertEquals(1, phones[0].receipts.size)
+    }
+
+    @Test fun `a lost receipt is sent again when the message is repeated`() {
+        val phones = line("A", "B")
+        var losses = 2
+        net.lose = { from, _ -> from == "B" && losses-- > 0 }
+        phones[0].node.send("B", "hi")
+        runTicking(phones, 300_000)
+        assertEquals(listOf("hi"), phones[1].texts)
+        assertEquals(1, phones[0].receipts.size)
+    }
+
+    @Test fun `a radio that loses a third of packets still delivers all of them once`() {
+        val phones = line("A", "B", "C")
+        val random = Random(7)
+        net.lose = { _, _ -> random.nextInt(3) == 0 }
+        repeat(50) { phones[0].node.send("C", "m$it") }
+        runTicking(phones, 3_600_000)
+        row("تلت الحزم بيضيع في الجو", 50, phones[2])
+        assertEquals((0 until 50).map { "m$it" }.toSet(), phones[2].texts.toSet())
+        assertEquals(50, phones[2].texts.size)
+        assertEquals(50, phones[0].receipts.size)
     }
 
     @Test fun `ttl limits the number of hops`() {

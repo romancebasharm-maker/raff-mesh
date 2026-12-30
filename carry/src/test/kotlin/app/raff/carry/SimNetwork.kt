@@ -8,6 +8,8 @@ class SimNetwork {
         private set
     var latencyMs = 50L
     var duplicatePackets = false
+    /** Return true to lose a packet although the two phones stay connected. */
+    var lose: (from: String, to: String) -> Boolean = { _, _ -> false }
 
     private class Event(val at: Long, val order: Long, val run: () -> Unit)
 
@@ -22,6 +24,7 @@ class SimNetwork {
         override fun send(peerId: String, packet: ByteArray) {
             val link = setOf(localId, peerId)
             if (link !in links) return
+            if (lose(localId, peerId)) return
             val copy = packet.copyOf()
             repeat(if (duplicatePackets) 2 else 1) {
                 schedule(latencyMs) {

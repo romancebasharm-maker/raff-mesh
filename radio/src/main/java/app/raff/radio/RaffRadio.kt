@@ -12,12 +12,14 @@ import com.bitchat.android.service.MeshServiceHolder
 import com.bitchat.android.services.NicknameProvider
 import com.bitchat.android.wifiaware.WifiAwareController
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** [key] is the phone's Noise public key in hex. [ready] means an encrypted link is up. */
 data class RadioPeer(val key: String, val name: String, val direct: Boolean, val ready: Boolean)
@@ -94,11 +96,14 @@ class RaffRadio(
                     try {
                         // Bluetooth, Wi-Fi or Location may have been switched on since the last try.
                         if (round++ % 10 == 0) {
-                            MeshServiceHolder.meshService?.startServices()
+                            // A Bluetooth mesh that was stopped cannot be restarted, only replaced.
+                            withContext(Dispatchers.Main) { MeshServiceHolder.getOrCreate(app) }.startServices()
                             WifiAwareController.startIfPossible()
                             attach()
                         }
                         scan()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.w(TAG, "scan failed", e)
                     }

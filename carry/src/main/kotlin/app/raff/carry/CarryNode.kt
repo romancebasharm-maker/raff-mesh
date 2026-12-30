@@ -18,6 +18,7 @@ class CarryNode(
     private val sealer: Sealer,
     private val clock: () -> Long,
     private val gapWaitMs: Long = 30_000,
+    private val retryMs: Long = 30_000,
     private val keepMs: Long = 72 * 3_600_000L,
     private val maxCarried: Int = 1_000,
     private val maxHandovers: Int = 4,
@@ -28,6 +29,9 @@ class CarryNode(
     private val peers = LinkedHashSet<String>()
     private val handedTo = HashMap<String, MutableSet<String>>()
     private val waiting = HashMap<String, TreeMap<Long, Packet>>()
+
+    private class Retry(var at: Long, var delay: Long)
+    private val retries = HashMap<String, Retry>()
 
     init {
         // Received before a restart but still held back for an earlier message.
@@ -46,7 +50,7 @@ class CarryNode(
         return id
     }
 
-    /** Call now and then: gives up on gaps and drops what is too old. */
+    /** Call now and then: gives up on gaps, repeats what is unconfirmed, and drops what is too old. */
     @Synchronized
     fun tick() {
         val now = clock()
@@ -56,13 +60,29 @@ class CarryNode(
                 showReady(from)
             }
         }
-        store.packets().filter { now - it.arrivedAtMs > keepMs }.forEach { forget(it.id) }
+        for (p in store.packets()) {
+            if (now - p.arrivedAtMs > keepMs) forget(p.id) else if (p.acks.isEmpty() && p.to != me) repeatIfDue(p, now)
+        }
+    }
+
+    /** The radio does not say whether a packet arrived. Waits longer after each try. */
+    private fun repeatIfDue(p: Packet, now: Long) {
+        if (peers.isEmpty()) return
+        val retry = retries.getOrPut(p.id) { Retry(now + retryMs, retryMs) }
+        if (now < retry.at) return
+        // Mail of others keeps slowing down so a busy hall is not flooded; the sender's own does not.
+        retry.delay = if (p.from == me) minOf(retry.delay * 2, 10 * retryMs) else retry.delay * 2
+        retry.at = now + retry.delay
+        peers.forEach { offer(p, it) }
     }
 
     @Synchronized
     override fun onPeerConnected(peerId: String) {
         peers.add(peerId)
-        store.packets().forEach { offer(it, peerId) }
+        store.packets().forEach {
+            if (it.to == peerId || it.from == me) retries.remove(it.id)
+            offer(it, peerId)
+        }
     }
 
     @Synchronized
@@ -78,7 +98,8 @@ class CarryNode(
             return
         }
         when {
-            store.hasSeen(p.id) || p.from == me -> return
+            p.from == me -> return
+            store.hasSeen(p.id) || store.hasSeen(receiptId(p.id)) -> onRepeat(p, fromPeerId)
             p.to != me -> carry(p, fromPeerId)
             p.acks.isEmpty() -> receiveMessage(p)
             else -> receiveReceipt(p)
@@ -86,10 +107,18 @@ class CarryNode(
     }
 
     private fun carry(p: Packet, cameFrom: String) {
-        if (p.acks.isNotEmpty()) forget(p.acks) else if (store.hasSeen(receiptId(p.id))) return
+        if (p.acks.isNotEmpty()) forget(p.acks)
         keepAndOffer(p, cameFrom)
         val others = store.packets().filter { it.from != me && it.to != me }
         others.take((others.size - maxCarried).coerceAtLeast(0)).forEach { forget(it.id) }
+    }
+
+    /** [peer] still has no receipt for [message]: give it if we have it, else try the recipient again. */
+    private fun onRepeat(message: Packet, peer: String) {
+        val held = store.packets()
+        val receipt = held.find { it.id == receiptId(message.id) }
+        if (receipt != null) offer(receipt, peer)
+        else if (message.to in peers) held.find { it.id == message.id }?.let { offer(it, message.to) }
     }
 
     private fun receiveMessage(p: Packet) {
@@ -151,6 +180,7 @@ class CarryNode(
     private fun forget(id: String) {
         store.drop(id)
         handedTo.remove(id)
+        retries.remove(id)
     }
 
     private fun receiptId(messageId: String) = "r:$messageId"

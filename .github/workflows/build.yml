@@ -1,0 +1,47 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Unpack the fair map (optional in early builds)
+        run: |
+          if [ -f assets-src/fair-map.zip ]; then
+            unzip -q assets-src/fair-map.zip -d app/src/main/assets/fair-map
+            echo "map assets:"; find app/src/main/assets/fair-map -type f | head -20
+          else
+            echo "no assets-src/fair-map.zip in this commit"
+          fi
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raff-mesh-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Attach the APK to a release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: build ${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk

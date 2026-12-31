@@ -371,8 +371,12 @@ def main():
             p.save("failed")
             with open(f"{OUT}/network-{p.letter}.txt", "w", encoding="utf-8") as f:
                 f.write(p.shell("dumpsys connectivity networks; dumpsys telephony.registry | grep -iE 'mDataConnectionState|mServiceState'")[:20000])
+            # ٣١ ديسمبر ٢٠٢٦: `p.ui` بيتظبط جوه run() عند سطر ١٩١، وأي فشل قبله
+            # (زي «B has mobile data») كان بيخلّي السطر ده يرمي AttributeError
+            # ويطمر الخطأ الأصلي في اللوج. getattr بيسيب اللوج يقول الحقيقة.
             with open(f"{OUT}/failed-{p.letter}.xml", "w", encoding="utf-8") as f:
-                f.write(p.ui.dump_hierarchy() if p.ui else "")
+                ui = getattr(p, "ui", None)
+                f.write(ui.dump_hierarchy() if ui else "")
     for p in phones:
         log = p.adb("logcat", "-d", timeout=120)
         with open(f"{OUT}/log-{p.letter}.txt", "wb") as f:

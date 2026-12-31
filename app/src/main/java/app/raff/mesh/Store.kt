@@ -64,16 +64,22 @@ class Store(context: Context) : SQLiteOpenHelper(context, "raff-dm.db", null, 1)
         }
         val rowId = db.insertWithOnConflict("messages", null, values, SQLiteDatabase.CONFLICT_IGNORE)
         if (rowId == -1L) return false
-        db.insertWithOnConflict(
-            "outbox",
-            null,
-            ContentValues().apply {
-                put("id", e.id)
-                put("payload", e.toJson())
-                put("createdAt", e.createdAt)
-            },
-            SQLiteDatabase.CONFLICT_IGNORE,
-        )
+        /* ٣١ ديسمبر ٢٠٢٦: الـoutbox للرسايل اللي أنا كاتبها بس.
+           الرسالة اللي وصلت من البلوتوث ملك صاحبها، وهو اللي بيرفعها — رفعها
+           من هنا كان هيخلي كل جهاز يرفع نفس الرسالة (وساعتها السيرفر يرجّع
+           duplicate لكل واحد، لكن الحساب الغلط هو اللي يبقى «المرسل»). */
+        if (mine) {
+            db.insertWithOnConflict(
+                "outbox",
+                null,
+                ContentValues().apply {
+                    put("id", e.id)
+                    put("payload", e.toJson())
+                    put("createdAt", e.createdAt)
+                },
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+        }
         return true
     }
 
@@ -130,6 +136,32 @@ class Store(context: Context) : SQLiteOpenHelper(context, "raff-dm.db", null, 1)
 
     fun markSeen(threadId: String) {
         writableDatabase.execSQL("UPDATE messages SET seen = 1 WHERE threadId = ?", arrayOf(threadId))
+    }
+
+    /** صف في الـoutbox: نفس الحمولة اللي اتبعتت على البلوتوث. */
+    data class OutboxRow(val id: String, val payload: String, val createdAt: Long)
+
+    /** أول `limit` صف لسه ما اترفعوش، الأقدم الأول. */
+    fun outbox(limit: Int): List<OutboxRow> {
+        val out = ArrayList<OutboxRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, payload, createdAt FROM outbox ORDER BY createdAt ASC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(OutboxRow(c.getString(0), c.getString(1) ?: "", c.getLong(2)))
+            }
+        }
+        return out
+    }
+
+    /** السيرفر رد `created`/`duplicate` → الصف بقى على السيرفر. */
+    fun markSynced(id: String) {
+        writableDatabase.execSQL("UPDATE messages SET synced = 1 WHERE id = ?", arrayOf(id))
+    }
+
+    fun dropOutbox(id: String) {
+        writableDatabase.execSQL("DELETE FROM outbox WHERE id = ?", arrayOf(id))
     }
 
     fun pending(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM outbox", null).use {

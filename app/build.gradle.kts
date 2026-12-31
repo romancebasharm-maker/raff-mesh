@@ -38,4 +38,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("com.google.android.gms:play-services-nearby:19.5.1")
+    // ٣١ ديسمبر ٢٠٢٦: رفع الرسايل الأوفلاين للسيرفر (بند ١ و٢).
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 }

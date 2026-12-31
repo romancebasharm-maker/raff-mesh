@@ -18,6 +18,7 @@ class ThreadActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_PEER_ID = "peer_id"
+        const val EXTRA_PEER_ACCOUNT = "peer_account"
         const val EXTRA_PEER_NAME = "peer_name"
         const val EXTRA_MY_ID = "my_id"
         const val EXTRA_MY_CODE = "my_code"
@@ -28,6 +29,8 @@ class ThreadActivity : AppCompatActivity() {
     private lateinit var peerName: String
     private lateinit var myId: String
     private lateinit var myCode: String
+    /** رقم حساب رفّ للطرف التاني، لو معروف. من غيره الرسالة تفضل في الـoutbox. */
+    private var peerAccount: Long? = null
     private lateinit var list: LinearLayout
     private lateinit var input: EditText
 
@@ -35,6 +38,7 @@ class ThreadActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         db = MainActivity.store ?: Store(this)
         peerId = intent.getStringExtra(EXTRA_PEER_ID) ?: ""
+        peerAccount = intent.getLongExtra(EXTRA_PEER_ACCOUNT, 0L).takeIf { it > 0 }
         peerName = intent.getStringExtra(EXTRA_PEER_NAME) ?: peerId
         myId = intent.getStringExtra(EXTRA_MY_ID) ?: ""
         myCode = intent.getStringExtra(EXTRA_MY_CODE) ?: ""
@@ -81,7 +85,8 @@ class ThreadActivity : AppCompatActivity() {
             to = peerId,
             toName = peerName,
             body = body,
-            ttl = MeshManager.MAX_TTL,
+            ttl = MeshManager.maxTtl,
+            toAccount = peerAccount,
         )
         db.insert(env, mine = true)
         MainActivity.mesh?.broadcast(env)

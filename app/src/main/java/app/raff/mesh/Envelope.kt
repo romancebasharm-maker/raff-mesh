@@ -5,6 +5,12 @@ import org.json.JSONObject
 /**
  * رسالة واحدة على الشبكة. الشكل متعمّد إنه يبقى نفس شكل بيانات الموقع
  * (رسالة في محادثة: من، إلى، نص، وقت) — مش موديل شات منفصل بيتترجم بعدين.
+ *
+ * ٣١ ديسمبر ٢٠٢٦: اتضاف `clientUuid` و`toAccount` عشان الرفع للسيرفر:
+ *  - `clientUuid` هو مفتاح منع التكرار على السيرفر (`UNIQUE(account_id, client_uuid)`).
+ *    بيتولّد مرة واحدة قبل أول إرسال، ويثبت في الـoutbox، ومبيتغيّرش أبدًا بعد كده.
+ *  - `toAccount` رقم حساب رفّ الحقيقي للطرف التاني. من غيره الرسالة بتفضل في
+ *    الـoutbox ومبتترفعش (قاعدة العقد: مفيش معرّف مخمّن).
  */
 data class Envelope(
     val id: String,
@@ -16,10 +22,15 @@ data class Envelope(
     val body: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val ttl: Int = 3,
+    /** مفتاح منع التكرار على السيرفر. افتراضيًا نفس `id`. */
+    val clientUuid: String = id,
+    /** رقم حساب رفّ للطرف التاني، أو null لو لسه مش معروف. */
+    val toAccount: Long? = null,
 ) {
     fun toJson(): String = JSONObject()
         .put("v", 1)
         .put("id", id)
+        .put("client_uuid", clientUuid)
         .put("kind", kind)
         .put("from", from)
         .put("fromName", fromName)
@@ -28,6 +39,7 @@ data class Envelope(
         .put("body", body)
         .put("createdAt", createdAt)
         .put("ttl", ttl)
+        .put("to_account", toAccount ?: JSONObject.NULL)
         .toString()
 
     companion object {
@@ -45,6 +57,8 @@ data class Envelope(
                 body = o.optString("body"),
                 createdAt = o.optLong("createdAt"),
                 ttl = o.optInt("ttl", 0),
+                clientUuid = o.optString("client_uuid").ifEmpty { o.getString("id") },
+                toAccount = if (o.isNull("to_account")) null else o.optLong("to_account"),
             )
         } catch (e: Exception) {
             null

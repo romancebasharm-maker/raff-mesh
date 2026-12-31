@@ -32,7 +32,18 @@ class MeshManager(
 ) {
     companion object {
         const val SERVICE_ID = "app.raff.mesh.dm"
-        const val MAX_TTL = 3
+
+        /**
+         * عدد القفزات. ٣ هو السقف العملي: كل قفزة بتضيف زمن (كل جهاز بيعيد
+         * البث لما يستقبل)، و٤+ بتزود الازدحام على نفس القناة من غير فايدة
+         * حقيقية، لأن الـ`seen` بيمنع التكرار بس مش بيمنع الازدحام.
+         * القيمة قابلة للضبط من هنا بس — مكان واحد.
+         */
+        @Volatile
+        var maxTtl: Int = 3
+
+        /** أقصى قيمة آمنة: ٥. فوقها الحمل على القناة بيتضاعف مع كل قفزة. */
+        const val MAX_TTL_SAFE = 5
     }
 
     private val client: ConnectionsClient = Nearby.getConnectionsClient(context)

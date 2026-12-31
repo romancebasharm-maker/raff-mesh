@@ -1,9 +1,12 @@
 package app.raff.mesh
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
 import android.text.InputType
 import android.view.ViewGroup
@@ -38,6 +41,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var db: Store
+    private lateinit var tokens: DeviceToken
+    private lateinit var sync: Sync
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
     private lateinit var status: TextView
     private lateinit var myCode: TextView
     private lateinit var threads: LinearLayout
@@ -52,6 +58,12 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         db = Store(this)
         store = db
+        tokens = DeviceToken(this)
+        sync = Sync(this, db, tokens) { msg -> runOnUiThread { status.text = msg } }
+
+        // ٣١ ديسمبر ٢٠٢٦: الرفع بيحصل لما النت يرجع، مش في الخلفية طول الوقت.
+        watchNetwork()
+        pushPending()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -212,5 +224,48 @@ class MainActivity : AppCompatActivity() {
             mesh?.stop()
             mesh = null
         }
+    }
+    private fun pushPending() {
+        if (tokens.get() == null) return
+        Thread {
+            try {
+                sync.pushOnce()
+            } catch (e: Exception) {
+                // الفشل مش بيضيّع حاجة: الرسايل في الـoutbox وبتترفع بعدين.
+            }
+        }.start()
+    }
+
+    /** أول ما الشبكة ترجع، بنرفع اللي في الـoutbox مرة واحدة. */
+    private fun watchNetwork() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        if (netCallback != null) return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = pushPending()
+        }
+        netCallback = cb
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+        } catch (e: Exception) {
+            netCallback = null
+        }
+    }
+
+    override fun onDestroy() {
+        netCallback?.let { cb ->
+            (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+                ?.unregisterNetworkCallback(cb)
+        }
+        netCallback = null
+        super.onDestroy()
+    }
+
+    /**
+     * من الـWebView: الصفحة بتطلب توكن الجهاز من جوه الجلسة
+     * (`POST /api/auth/device-token`) وبتسلّمه هنا. مفيش توكن بيتطبع.
+     */
+    fun acceptDeviceToken(token: String) {
+        tokens.set(token)
+        pushPending()
     }
 }

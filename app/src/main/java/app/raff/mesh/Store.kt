@@ -30,7 +30,7 @@ data class MessageRow(
  * وقت)، و`outbox` فيه كل رسالة لسه ما اترفعتش. المفتاح `id` هو اللي بيمنع
  * التكرار وقت المزامنة.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "raff-dm.db", null, 1) {
+class Store(context: Context) : SQLiteOpenHelper(context, "raff-dm.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -44,7 +44,20 @@ class Store(context: Context) : SQLiteOpenHelper(context, "raff-dm.db", null, 1)
         db.execSQL("CREATE TABLE peers (id TEXT PRIMARY KEY, name TEXT, lastSeen INTEGER, pub TEXT)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    /**
+     * ٢ = عمود `peers.pub` (المفتاح العام للجار، TOFU).
+     * من غيره أي جهاز عنده النسخة القديمة كان هيرمي «no such column: pub»
+     * أول ما يستقبل رسالة — والترقية هنا بتضيف العمود بس.
+     */
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            try {
+                db.execSQL("ALTER TABLE peers ADD COLUMN pub TEXT")
+            } catch (e: Exception) {
+                // العمود موجود أصلًا (قاعدة اتعملت بالنسخة الجديدة): مفيش حاجة نعملها.
+            }
+        }
+    }
 
     /** بترجع true لو الرسالة جديدة (مش مكررة). */
     fun insert(e: Envelope, mine: Boolean): Boolean {

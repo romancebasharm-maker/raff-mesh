@@ -205,16 +205,14 @@ class MeshManager(
     private fun takeSendSlot(): Boolean = synchronized(sendLock) {
         val now = SystemClock.elapsedRealtime()
         while (sendTimes.isNotEmpty() && now - sendTimes.first() > 60_000L) sendTimes.removeFirst()
-        if (sendTimes.size >= maxSendsPerMinute) return false
-        sendTimes.addLast(now)
-        true
+        if (sendTimes.size >= maxSendsPerMinute) {
+            false
+        } else {
+            sendTimes.addLast(now)
+            true
+        }
     }
 
-    /**
-     * بند ٦: إعادة محاولة. اللي في الـoutbox ولسه مش `synced` بيتبعت تاني
-     * على البلوتوث كل دورة. الرسالة نفسها مش بتتكرر عند المستقبل لأن
-     * `seen` مفتاحه `clientUuid`.
-     */
     /** مخزن الجيران — بيتحط من MainActivity عشان المفتاح العام يتقرا منه. */
     var store: Store? = null
 
@@ -223,6 +221,11 @@ class MeshManager(
     private fun trustPeer(peerId: String, pub: String): Boolean =
         store?.trustPeerKey(peerId, pub) ?: true
 
+    /**
+     * بند ٦: إعادة محاولة. اللي في الـoutbox ولسه مش `synced` بيتبعت تاني
+     * على البلوتوث كل دورة. الرسالة نفسها مش بتتكرر عند المستقبل لأن
+     * `seen` مفتاحه `clientUuid`.
+     */
     fun retryPending(store: Store) {
         for (row in store.outbox(20)) {
             val env = Envelope.fromJson(row.payload) ?: continue

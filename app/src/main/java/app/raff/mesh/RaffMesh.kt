@@ -113,9 +113,12 @@ class RaffMesh private constructor(private val context: Context) {
 
         fun update(now: List<RadioPeer>) {
             val ready = now.filter { it.ready }.map { it.key }.toSet()
+            val appeared = ready - linked
             (linked - ready).forEach { listener?.onPeerDisconnected(it) }
-            (ready - linked).forEach { listener?.onPeerConnected(it) }
+            appeared.forEach { listener?.onPeerConnected(it) }
             linked = ready
+            // A phone that just appeared has mail waiting: send it now, not at the next tick.
+            if (appeared.isNotEmpty()) node?.tick()
         }
     }
 

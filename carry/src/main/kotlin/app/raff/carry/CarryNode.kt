@@ -119,7 +119,7 @@ class CarryNode(
         val jitter = (retry.delay / 4.0 * (random.nextDouble() * 2 - 1)).toLong()
         retry.at = now + retry.delay + jitter
         // No receipt although the recipient looks present: the radio may be wrong, so let others carry it too.
-        peers.forEach { offer(p, it, trustRadio = false) }
+        for (peer in targets(p, null)) offer(p, peer, trustRadio = false)
     }
 
     @Synchronized
@@ -213,7 +213,29 @@ class CarryNode(
 
     private fun keepAndOffer(p: Packet, except: String? = null) {
         store.add(p)
-        peers.filter { it != except }.forEach { offer(p, it) }
+        for (peer in targets(p, except)) offer(p, peer)
+    }
+
+    /**
+     * Who gets this packet on this hop.
+     *
+     * In a hall where every phone hears every other, offering to all of them turns one message into
+     * forty-nine sends and the crowd amplifies itself. So a packet goes to [Congestion.fanout]
+     * neighbours picked at random — unless there are fewer than [Congestion.fanoutWhenFewerThan]
+     * neighbours, where picking a few of them only adds delay. The destination is always included:
+     * handing the packet to the person it is for is delivery, not relaying.
+     */
+    private fun targets(p: Packet, except: String?): List<String> {
+        val all = peers.filter { it != except && it != p.from }
+        if (all.isEmpty()) return all
+        if (all.size < congestion.fanoutWhenFewerThan) return all
+        val picked = all.filter { it == p.to }.toMutableList()
+        val rest = all.filter { it != p.to }.shuffled(random)
+        for (peer in rest) {
+            if (picked.size >= congestion.fanout) break
+            picked.add(peer)
+        }
+        return picked
     }
 
     private fun offer(p: Packet, peer: String, trustRadio: Boolean = true) {

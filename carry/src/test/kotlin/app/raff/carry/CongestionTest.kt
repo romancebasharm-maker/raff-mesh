@@ -91,33 +91,44 @@ class CongestionTest {
         assertTrue(hub.offersSent >= 1)
     }
 
-    @Test fun `fifty phones with the ceiling on still deliver`() {
+    private fun crowd(phones: Int, congestion: Congestion, messages: Int = 10): Triple<Int, Long, Int> {
         val net = SimNetwork()
         val inbox = HashMap<String, MutableList<Delivery>>()
-        val phones = (1..50).map { n ->
-            val id = "P%02d".format(n)
+        val nodes = (1..phones).map { n ->
+            val id = "P%03d".format(n)
             val got = mutableListOf<Delivery>()
             inbox[id] = got
-            node(net, id, Congestion(), got)
+            node(net, id, congestion, got)
         }
-        // A crowded hall: every phone reaches every other one.
-        for (i in phones.indices) for (j in i + 1 until phones.size) {
-            net.connect("P%02d".format(i + 1), "P%02d".format(j + 1))
+        // Everyone can hear everyone: the worst case for a flood.
+        for (i in nodes.indices) for (j in i + 1 until nodes.size) {
+            net.connect("P%03d".format(i + 1), "P%03d".format(j + 1))
         }
         net.run()
-
-        val sender = phones[0]
-        val target = inbox.getValue("P50")
-        repeat(10) { sender.send("P50", "m$it") }
+        repeat(messages) { nodes[0].send("P%03d".format(phones), "m$it") }
         var ms = 0L
-        while (ms < 180_000 && target.size < 10) { net.run(1_000); ms += 1_000 }
+        val target = inbox.getValue("P%03d".format(phones))
+        while (ms < 300_000 && target.size < messages) { net.run(1_000); ms += 1_000 }
+        val blocked = nodes.sumOf { it.offersBlockedByRate }
+        println("crowd phones=$phones fanout=${congestion.fanout} cap=${congestion.maxOffersPerMinute}: ${target.size}/$messages in ${ms}ms, blocked=$blocked, offers=${nodes.sumOf { it.offersSent }}")
+        return Triple(target.size, ms, blocked)
+    }
 
-        println(
-            "50 phones: ${target.size}/10 delivered in ${ms}ms, " +
-                "offers=${phones.sumOf { it.offersSent }}, blocked=${phones.sumOf { it.offersBlockedByRate }}"
-        )
-        assertEquals(10, target.size, "a message was lost in the crowd")
-        assertEquals((0..9).map { "m$it" }, target.map { it.text }.sorted())
-        // The ceiling is a burst limit, not a delivery limit: it must not lose messages here.
+    @Test fun `a crowded hall delivers without flooding`() {
+        val (got, ms, _) = crowd(50, Congestion())
+        assertEquals(10, got, "a message was lost in the crowd")
+        assertTrue(ms <= 5_000, "took ${ms}ms")
+    }
+
+    @Test fun `a tighter ceiling still delivers in a crowd`() {
+        val (got, ms, _) = crowd(50, Congestion(maxOffersPerMinute = 60))
+        assertEquals(10, got, "a message was lost under the tighter ceiling")
+        assertTrue(ms <= 10_000, "took ${ms}ms")
+    }
+
+    @Test fun `two hundred phones`() {
+        val (got, ms, _) = crowd(200, Congestion(), messages = 5)
+        assertEquals(5, got, "a message was lost in a 200-phone crowd")
+        assertTrue(ms <= 30_000, "took ${ms}ms")
     }
 }

@@ -73,12 +73,25 @@ class CarryNode(
     /** Offers made per packet id, for [Congestion.maxOffersPerPacket]. */
     private val offersPerPacket = HashMap<String, Int>()
 
+    /** The neighbour the radio routed each packet through, so it is asked once per packet, not per offer. */
+    private val routedHop = HashMap<String, String>()
+
     /** How this node behaved, for tests and the debug screen. */
     var offersSent: Int = 0
         private set
     var offersBlockedByRate: Int = 0
         private set
     var offersSkippedByChance: Int = 0
+        private set
+
+    /** Offers that went down a route the radio knew, one send per hop. */
+    var routedSends: Int = 0
+        private set
+    /** Offers picked by our own fanout, because the radio knew no route. */
+    var fanoutSends: Int = 0
+        private set
+    /** Offers straight to the recipient, which are delivery, not relaying. */
+    var directSends: Int = 0
         private set
 
     init {
@@ -269,6 +282,15 @@ class CarryNode(
      * handing the packet to the person it is for is delivery, not relaying.
      */
     private fun targets(p: Packet, except: String?): List<String> {
+        // A route the radio already knows wins: one send to the next hop, and the phones along the way
+        // pass it on. Only when there is none do we pick neighbours ourselves.
+        if (p.to != me) {
+            val hop = transport.nextHop(p.to)
+            if (hop != null && hop != except && hop != p.from && hop != me) {
+                routedHop[p.id] = hop
+                return listOf(hop)
+            }
+        }
         val all = active.filter { it != except && it != p.from }.toMutableList()
         // Delivery is never subject to the active set: if the recipient is a neighbour, it is offered to.
         if (p.to in peers && p.to != except && p.to != p.from && p.to !in all) all.add(p.to)
@@ -341,6 +363,11 @@ class CarryNode(
                 "direct=${peer == p.to} linked=${peer in present}"
         )
         offersSent++
+        when {
+            peer == p.to -> directSends++
+            peer == routedHop[p.id] -> routedSends++
+            else -> fanoutSends++
+        }
         transport.send(peer, ProtoBuf.encodeToByteArray(out.with(ttl = out.ttl - 1, hops = out.hops + 1, arrivedAtMs = 0)))
     }
 
@@ -363,6 +390,7 @@ class CarryNode(
         retries.remove(id)
         budget.remove(id)
         offersPerPacket.remove(id)
+        routedHop.remove(id)
     }
 
     private fun receiptId(messageId: String) = "r:$messageId"

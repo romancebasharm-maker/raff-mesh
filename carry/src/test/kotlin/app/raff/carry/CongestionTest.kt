@@ -262,12 +262,11 @@ class CongestionTest {
         assertEquals(emptyList(), got.map { it.text }, "a 20-hop line is supposed to stop before the end")
     }
 
-    @Test fun `a hall where each phone hears only ten others still reaches everyone`() {
-        // A real hall is not all-to-all: 200 phones, each hearing ten others. The recipient is rarely a
-        // neighbour, so the packet has to travel. This is where the hop count actually matters.
+    private fun partialHall(routing: Boolean, seed: Int = 7, label: String = ""): Triple<Int, Int, Int> {
         val phones = 200
         val net = SimNetwork()
-        val rng = kotlin.random.Random(7)
+        net.routing = routing
+        val rng = kotlin.random.Random(seed)
         val inbox = HashMap<String, MutableList<Delivery>>()
         val nodes = (1..phones).map { n ->
             val id = "H%03d".format(n)
@@ -295,11 +294,64 @@ class CongestionTest {
         val target = inbox.getValue("H%03d".format(phones))
         while (ms < 120_000 && target.size < 5) { net.run(1_000); ms += 1_000; nodes.forEach { it.tick() } }
 
-        val maxHops = inbox.values.flatten().maxOfOrNull { it.hops } ?: 0
+        val routed = nodes.sumOf { it.routedSends }
+        val fanout = nodes.sumOf { it.fanoutSends }
+        val direct = nodes.sumOf { it.directSends }
+        val all = routed + fanout + direct
         println(
-            "partial hall phones=$phones neighbours=10: ${target.size}/5 in ${ms}ms, " +
-                "maxHops=$maxHops, offers=${nodes.sumOf { it.offersSent }}, blocked=${nodes.sumOf { it.offersBlockedByRate }}"
+            "partial hall routing=$routing $label: ${target.size}/5 in ${ms}ms, offers=$all " +
+                "(${"%.1f".format(all / 5.0)}/message), routed=$routed fanout=$fanout direct=$direct " +
+                "(routed ${"%.0f".format(100.0 * routed / all.coerceAtLeast(1))}%), " +
+                "maxHops=${inbox.values.flatten().maxOfOrNull { it.hops } ?: 0}"
         )
-        assertEquals(5, target.size, "a message was lost in a partly-connected hall")
+        return Triple(target.size, all, routed)
+    }
+
+    @Test fun `a hall where each phone hears only ten others still reaches everyone`() {
+        val (got, _, _) = partialHall(routing = false, label = "fanout only")
+        assertEquals(5, got, "a message was lost in a partly-connected hall")
+    }
+
+    @Test fun `routing the same hall costs fewer sends`() {
+        val (plain, plainOffers, _) = partialHall(routing = false, label = "fanout only")
+        val (routed, routedOffers, routedSends) = partialHall(routing = true, label = "with routing")
+        assertEquals(5, plain, "the fanout run lost a message")
+        assertEquals(5, routed, "the routed run lost a message")
+        assertTrue(routedSends > 0, "no send went down a route")
+        assertTrue(routedOffers < plainOffers, "routing used $routedOffers offers against $plainOffers")
+    }
+
+    @Test fun `a known route is one send, not a fanout`() {
+        val net = SimNetwork()
+        net.routing = true
+        val got = mutableListOf<Delivery>()
+        // A line, with the radio knowing the whole path: the writer should send once and let the route work.
+        val line = (1..6).map { n -> node(net, "R%02d".format(n), Congestion(), if (n == 6) got else mutableListOf()) }
+        for (i in 0 until line.size - 1) net.connect("R%02d".format(i + 1), "R%02d".format(i + 2))
+        net.run()
+
+        line[0].send("R06", "routed")
+        repeat(30) { net.run(1_000); line.forEach { it.tick() } }
+
+        assertEquals(listOf("routed"), got.map { it.text }, "the routed message did not arrive")
+        assertEquals(0, line[0].fanoutSends, "the writer fanned out although the radio knew a route")
+        assertTrue(line[0].routedSends >= 1, "nothing went down the route")
+    }
+
+    @Test fun `no route falls back to fanout`() {
+        val net = SimNetwork()
+        net.routing = false // the graph has not settled
+        val got = mutableListOf<Delivery>()
+        val a = node(net, "F1", Congestion())
+        node(net, "F2", Congestion())
+        node(net, "F3", Congestion(), got)
+        net.connect("F1", "F2"); net.connect("F2", "F3"); net.run()
+
+        a.send("F3", "fallback")
+        repeat(30) { net.run(1_000) }
+
+        assertEquals(listOf("fallback"), got.map { it.text }, "the fallback lost the message")
+        assertEquals(0, a.routedSends, "a route was claimed with no routing")
+        assertTrue(a.fanoutSends >= 1, "the fallback never offered")
     }
 }

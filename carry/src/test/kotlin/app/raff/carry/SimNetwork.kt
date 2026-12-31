@@ -8,6 +8,8 @@ class SimNetwork {
         private set
     var latencyMs = 50L
     var duplicatePackets = false
+    /** When true the radio answers [nextHop] from the links, as bitchat's mesh graph does once it settles. */
+    var routing = false
     /** Return true to lose a packet although the two phones stay connected. */
     var lose: (from: String, to: String) -> Boolean = { _, _ -> false }
 
@@ -18,8 +20,30 @@ class SimNetwork {
     private val transports = mutableMapOf<String, SimTransport>()
     private val links = mutableSetOf<Set<String>>()
 
+    /** What the radio's routing graph would say: the next hop towards [to], or null when it knows no path. */
+    fun nextHop(from: String, to: String): String? {
+        if (from == to) return null
+        val seen = HashSet<String>().apply { add(from) }
+        val queue = ArrayDeque<Pair<String, String>>() // node, first hop taken to reach it
+        links.filter { from in it }.forEach { link ->
+            val other = link.first { it != from }
+            if (seen.add(other)) queue.add(other to other)
+        }
+        while (queue.isNotEmpty()) {
+            val (node, first) = queue.removeFirst()
+            if (node == to) return first
+            links.filter { node in it }.forEach { link ->
+                val other = link.first { it != node }
+                if (seen.add(other)) queue.add(other to first)
+            }
+        }
+        return null
+    }
+
     private inner class SimTransport(override val localId: String) : Transport {
         override var listener: TransportListener? = null
+
+        override fun nextHop(to: String): String? = if (routing) this@SimNetwork.nextHop(localId, to) else null
 
         override fun send(peerId: String, packet: ByteArray) {
             val link = setOf(localId, peerId)

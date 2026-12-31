@@ -126,10 +126,10 @@ class Phone:
         try:
             wait(f"{self.letter} has mobile data", up, 45)
         except RuntimeError:
-            print(f"{self.letter}: no mobile data, switching it off and on", flush=True)
-            self.shell("svc data disable")
-            time.sleep(3)
-            self.shell("svc data enable")
+            print(f"{self.letter}: no mobile data, restarting the modem", flush=True)
+            self.shell("cmd connectivity airplane-mode enable")
+            time.sleep(5)
+            self.shell("cmd connectivity airplane-mode disable; svc data enable")
             wait(f"{self.letter} has mobile data", up, 90)
 
     def rows(self, sql):
@@ -183,8 +183,11 @@ def run(a, b, c, apk, table, online):
         for permission in PERMISSIONS:
             p.shell(f"pm grant {APP} android.permission.{permission}")
         p.shell("settings put secure show_ime_with_hard_keyboard 0")
-        p.bluetooth(True)
         p.wifi(False)
+        if online:
+            p.shell("settings put global mobile_data_always_on 1")  # Android's default: it stays up beside Wi-Fi
+            p.mobile_data()
+        p.bluetooth(True)
         p.ui = uiautomator2.connect(p.serial)
         p.launch()
         wait(f"{p.letter}: welcome", lambda: p.sees(**FIELD), 60)

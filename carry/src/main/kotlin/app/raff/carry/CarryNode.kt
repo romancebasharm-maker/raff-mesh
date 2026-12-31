@@ -25,6 +25,8 @@ class CarryNode(
     private val maxRetryMs: Long = 60_000,
     private val keepMs: Long = 24 * 3_600_000L,
     private val maxCarried: Int = 1_000,
+    /** How many couriers one message may be handed to. Six keeps a busy hall quiet and still reaches the edges. */
+    private val sprayCopies: Int = 6,
     private val maxHandovers: Int = 4,
     private val onMessage: (Delivery) -> Unit = {},
     private val onReceipt: (String) -> Unit = {},
@@ -37,6 +39,8 @@ class CarryNode(
 
     private class Retry(var at: Long, var delay: Long)
     private val retries = HashMap<String, Retry>()
+    /** Copies still ours to hand out, per packet id. The store is the source of truth for the packet itself. */
+    private val budget = HashMap<String, Int>()
     private val random = Random(System.nanoTime())
 
     private var present = emptySet<String>()
@@ -54,7 +58,7 @@ class CarryNode(
         val id = UUID.randomUUID().toString()
         val body = sealer.seal(to, id, ProtoBuf.encodeToByteArray(Content(kind, text))) ?: return null
         val now = clock()
-        keepAndOffer(Packet(id, me, to, store.nextSeq(to), ttl, 0, now, body, arrivedAtMs = now))
+        keepAndOffer(Packet(id, me, to, store.nextSeq(to), ttl, 0, now, body, arrivedAtMs = now, copies = sprayCopies))
         return id
     }
 
@@ -158,7 +162,7 @@ class CarryNode(
         val id = receiptId(p.id)
         sealer.seal(p.from, id, p.id.encodeToByteArray())?.let { body ->
             val now = clock()
-            keepAndOffer(Packet(id, me, p.from, 0, 7, 0, now, body, acks = p.id, arrivedAtMs = now))
+            keepAndOffer(Packet(id, me, p.from, 0, 7, 0, now, body, acks = p.id, arrivedAtMs = now, copies = sprayCopies))
         }
         showReady(p.from)
     }
@@ -198,11 +202,20 @@ class CarryNode(
 
     private fun offer(p: Packet, peer: String, trustRadio: Boolean = true) {
         if (p.ttl <= 0 || p.to == me || peer == p.from) return
+        var out = p
         if (peer != p.to) {
             if (trustRadio && p.to in peers) return
             val handed = handedTo.getOrPut(p.id) { HashSet() }
-            if (peer !in handed && handed.size >= maxHandovers) return
+            if (peer in handed || handed.size >= maxHandovers) return
+            // Spray-and-wait: a courier that meets a new courier gives it half of what it still holds and
+            // keeps the other half to deliver itself. One copy left means it is ours to hand over.
+            val left = budget.getOrPut(p.id) { p.copies }
+            if (left <= 1) return
+            val give = left / 2
             handed.add(peer)
+            budget[p.id] = left - give
+            store.replace(p.with(copies = left - give))
+            out = p.with(copies = give)
         }
         // 31 Dec 2026: the emulator run failed with no way to tell a missing link from a dropped packet.
         // One line per offer, ids truncated, no message text.
@@ -211,13 +224,14 @@ class CarryNode(
                 "ttl=${p.ttl} hops=${p.hops} peers=${peers.size} appeared=${present.size} " +
                 "direct=${peer == p.to} linked=${peer in present}"
         )
-        transport.send(peer, ProtoBuf.encodeToByteArray(p.with(ttl = p.ttl - 1, hops = p.hops + 1, arrivedAtMs = 0)))
+        transport.send(peer, ProtoBuf.encodeToByteArray(out.with(ttl = out.ttl - 1, hops = out.hops + 1, arrivedAtMs = 0)))
     }
 
     private fun forget(id: String) {
         store.drop(id)
         handedTo.remove(id)
         retries.remove(id)
+        budget.remove(id)
     }
 
     private fun receiptId(messageId: String) = "r:$messageId"

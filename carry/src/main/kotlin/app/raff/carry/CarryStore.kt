@@ -7,6 +7,9 @@ interface CarryStore {
     /** Saves a packet. Returns false when its id was already seen, even if since dropped. */
     fun add(packet: Packet): Boolean
     fun hasSeen(id: String): Boolean
+
+    /** Rewrites a packet already held (its remaining spray budget). Must not mark the id as new. */
+    fun replace(packet: Packet)
     fun packets(): List<Packet>
 
     /** Forgets the content but remembers the id. */
@@ -27,6 +30,10 @@ class MemoryCarryStore : CarryStore {
         held[packet.id] = packet
         return true
     }
+    override fun replace(packet: Packet) {
+        if (packet.id in held) held[packet.id] = packet else add(packet)
+    }
+
     override fun hasSeen(id: String) = id in seen
     override fun packets() = held.values.toList()
     override fun drop(id: String) { held.remove(id) }

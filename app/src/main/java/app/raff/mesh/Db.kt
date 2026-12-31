@@ -96,6 +96,8 @@ class CarriedRow(
     val sentAt: Long,
     val body: ByteArray,
     val acks: String,
+    /** Spray-and-wait budget left with this phone. 0 on rows written before it existed. */
+    val copies: Int = 0,
 )
 
 @Entity(tableName = "seen")
@@ -174,7 +176,7 @@ interface RaffDao {
 
 @Database(
     entities = [Contact::class, ChatMessage::class, CarriedRow::class, SeenRow::class, CounterRow::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class RaffDb : RoomDatabase() {
@@ -182,7 +184,8 @@ abstract class RaffDb : RoomDatabase() {
 
     companion object {
         fun open(context: Context): RaffDb =
-            Room.databaseBuilder(context.applicationContext, RaffDb::class.java, "raff.db").addMigrations(ACCOUNTS, ONLINE).build()
+            Room.databaseBuilder(context.applicationContext, RaffDb::class.java, "raff.db")
+                .addMigrations(ACCOUNTS, ONLINE, COPIES).build()
 
         private val ACCOUNTS = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -190,6 +193,13 @@ abstract class RaffDb : RoomDatabase() {
                 db.execSQL("ALTER TABLE contacts ADD COLUMN accountName TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE contacts ADD COLUMN told INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE messages ADD COLUMN owner INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** 31 Dec 2026: spray-and-wait needs the copies a courier still holds to survive a restart. */
+        private val COPIES = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE carried ADD COLUMN copies INTEGER NOT NULL DEFAULT 0")
             }
         }
 
@@ -211,7 +221,7 @@ class RoomCarryStore(private val dao: RaffDao) : CarryStore {
     private val seen = dao.seen().toHashSet()
     private val held = LinkedHashMap<String, Packet>().apply {
         dao.carried().forEach {
-            put(it.id, Packet(it.id, it.sender, it.recipient, it.seq, it.ttl, it.hops, it.sentAt, it.body, it.acks, it.arrivedAt))
+            put(it.id, Packet(it.id, it.sender, it.recipient, it.seq, it.ttl, it.hops, it.sentAt, it.body, it.acks, it.arrivedAt, it.copies))
         }
     }
 
@@ -220,11 +230,18 @@ class RoomCarryStore(private val dao: RaffDao) : CarryStore {
     override fun add(packet: Packet): Boolean {
         if (!seen.add(packet.id)) return false
         dao.addCarried(
-            packet.run { CarriedRow(id, arrivedAtMs, from, to, seq, ttl, hops, sentAtMs, body, acks) }
+            packet.run { CarriedRow(id, arrivedAtMs, from, to, seq, ttl, hops, sentAtMs, body, acks, copies) }
         )
         dao.addSeen(SeenRow(packet.id))
         held[packet.id] = packet
         return true
+    }
+
+    override fun replace(packet: Packet) {
+        // No new id: this only rewrites a packet already held (its remaining spray budget).
+        if (packet.id !in seen) { add(packet); return }
+        dao.addCarried(packet.run { CarriedRow(id, arrivedAtMs, from, to, seq, ttl, hops, sentAtMs, body, acks, copies) })
+        held[packet.id] = packet
     }
 
     override fun hasSeen(id: String) = id in seen

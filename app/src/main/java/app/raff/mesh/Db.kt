@@ -18,6 +18,7 @@ import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import app.raff.carry.CarryStore
+import app.raff.carry.SeenCache
 import app.raff.carry.Packet
 import app.raff.site.Outgoing
 import kotlinx.coroutines.flow.Flow
@@ -101,7 +102,11 @@ class CarriedRow(
 )
 
 @Entity(tableName = "seen")
-class SeenRow(@PrimaryKey val id: String)
+class SeenRow(
+    @PrimaryKey val id: String,
+    /** When this phone handled the id. Rows written before v5 carry 0 and are pruned on the next sweep. */
+    val seenAt: Long = 0,
+)
 
 @Entity(tableName = "counters")
 class CounterRow(@PrimaryKey val name: String, val value: Long)
@@ -168,7 +173,8 @@ interface RaffDao {
     @Query("SELECT * FROM carried ORDER BY arrivedAt, rowid") fun carried(): List<CarriedRow>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun addCarried(row: CarriedRow)
     @Query("DELETE FROM carried WHERE id = :id") fun dropCarried(id: String)
-    @Query("SELECT id FROM seen") fun seen(): List<String>
+    @Query("SELECT * FROM seen") fun seenRows(): List<SeenRow>
+    @Query("DELETE FROM seen WHERE seenAt < :before") fun pruneSeen(before: Long)
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun addSeen(row: SeenRow)
     @Query("SELECT value FROM counters WHERE name = :name") fun counter(name: String): Long?
     @Upsert fun setCounter(row: CounterRow)
@@ -176,7 +182,7 @@ interface RaffDao {
 
 @Database(
     entities = [Contact::class, ChatMessage::class, CarriedRow::class, SeenRow::class, CounterRow::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class RaffDb : RoomDatabase() {
@@ -185,7 +191,7 @@ abstract class RaffDb : RoomDatabase() {
     companion object {
         fun open(context: Context): RaffDb =
             Room.databaseBuilder(context.applicationContext, RaffDb::class.java, "raff.db")
-                .addMigrations(ACCOUNTS, ONLINE, COPIES).build()
+                .addMigrations(ACCOUNTS, ONLINE, COPIES, SEEN_TTL).build()
 
         private val ACCOUNTS = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -203,6 +209,18 @@ abstract class RaffDb : RoomDatabase() {
             }
         }
 
+        /**
+         * 1 Jan 2027: the seen set was permanent — every id the phone ever handled stayed in the table
+         * for the life of the install. It now carries the time it was seen so old ids can be dropped.
+         * Rows migrated here get 0, which the first sweep treats as already old: forgetting old ids is
+         * the point, and the worst it costs is one duplicate being accepted after the upgrade.
+         */
+        private val SEEN_TTL = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE seen ADD COLUMN seenAt INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         private val ONLINE = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE contacts ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0")
@@ -217,8 +235,16 @@ abstract class RaffDb : RoomDatabase() {
 }
 
 /** Survives the app being closed. Used from one background thread; reads come from memory. */
-class RoomCarryStore(private val dao: RaffDao) : CarryStore {
-    private val seen = dao.seen().toHashSet()
+class RoomCarryStore(
+    private val dao: RaffDao,
+    /** How long a handled id is remembered. Matches the carry module's seen cache. */
+    private val seenTtlMs: Long = 2 * 60_000L,
+) : CarryStore {
+    private val clock: () -> Long = System::currentTimeMillis
+    private var lastPrune = 0L
+    private val seen = SeenCache(seenTtlMs, 20_000, clock).apply {
+        dao.seenRows().forEach { remember(it.id, it.seenAt) }
+    }
     private val held = LinkedHashMap<String, Packet>().apply {
         dao.carried().forEach {
             put(it.id, Packet(it.id, it.sender, it.recipient, it.seq, it.ttl, it.hops, it.sentAt, it.body, it.acks, it.arrivedAt, it.copies))
@@ -228,23 +254,30 @@ class RoomCarryStore(private val dao: RaffDao) : CarryStore {
     override fun nextSeq(to: String): Long = ((dao.counter("sent:$to") ?: 0) + 1).also { dao.setCounter(CounterRow("sent:$to", it)) }
 
     override fun add(packet: Packet): Boolean {
-        if (!seen.add(packet.id)) return false
+        if (!seen.markSeen(packet.id)) return false
         dao.addCarried(
             packet.run { CarriedRow(id, arrivedAtMs, from, to, seq, ttl, hops, sentAtMs, body, acks, copies) }
         )
-        dao.addSeen(SeenRow(packet.id))
+        dao.addSeen(SeenRow(packet.id, clock()))
+        // The table would otherwise grow for the life of the install, which is what the memory set did.
+        // Once a minute is enough: the rows are only there to reject a packet that comes back around.
+        val now = clock()
+        if (now - lastPrune > 60_000L) {
+            lastPrune = now
+            dao.pruneSeen(now - seenTtlMs)
+        }
         held[packet.id] = packet
         return true
     }
 
     override fun replace(packet: Packet) {
         // No new id: this only rewrites a packet already held (its remaining spray budget).
-        if (packet.id !in seen) { add(packet); return }
+        if (!seen.hasSeen(packet.id)) { add(packet); return }
         dao.addCarried(packet.run { CarriedRow(id, arrivedAtMs, from, to, seq, ttl, hops, sentAtMs, body, acks, copies) })
         held[packet.id] = packet
     }
 
-    override fun hasSeen(id: String) = id in seen
+    override fun hasSeen(id: String) = seen.hasSeen(id)
     override fun packets() = held.values.toList()
     override fun drop(id: String) {
         if (held.remove(id) != null) dao.dropCarried(id)

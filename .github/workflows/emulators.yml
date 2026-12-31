@@ -14,7 +14,7 @@ permissions:
 jobs:
   three-phones:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     # Some faults showed up only in one run of three, so one pass proves little.
     strategy:
       fail-fast: false
@@ -57,33 +57,20 @@ jobs:
             echo 'disk.dataPartition.size=2G' >> "$ANDROID_AVD_HOME/phone$i.avd/config.ini"
           done
           df -h / ; free -m
-          adb="$ANDROID_HOME/platform-tools/adb"
-          "$adb" start-server
-          for i in 0 1 2; do
-            nohup "$ANDROID_HOME/emulator/emulator" -avd "phone$i" -port $((5554 + 2 * i)) -memory 2048 -cores 2 \
-              -no-window -skin 780x1688 -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
-              > "emulator-out/emulator$i.txt" 2>&1 &
-          done
-          for n in $(seq 60); do
-            up=0
-            for i in 0 1 2; do
-              [ "$(timeout 5 "$adb" -s "emulator-$((5554 + 2 * i))" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && up=$((up + 1)) || true
-            done
-            echo "$((n * 5))s: $up of 3 up"
-            [ $up = 3 ] && sleep 45 && exit 0 # let first-boot work finish
-            sleep 5
-          done
-          "$adb" devices -l
-          for i in 0 1 2; do
-            echo "::error::phone$i: $(grep -v '^$' "emulator-out/emulator$i.txt" | tail -25 | cut -c1-200 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
-          done
-          exit 1
+          bash tools/start_emulators.sh
       - name: Exchange messages
         env:
           SITE_PORT: ${{ !startsWith(github.ref, 'refs/heads/signed/') && '8790' || '' }}
         run: |
           pip install -q uiautomator2==3.16.1
-          python3 tools/emulator_test.py "$APK" emulator-5554 emulator-5556 emulator-5558
+          # 75 means the emulator's own Bluetooth chip crashed, which says nothing about the app: start over, at most twice.
+          for again in 1 2 3; do
+            code=0
+            python3 tools/emulator_test.py "$APK" emulator-5554 emulator-5556 emulator-5558 || code=$?
+            [ $code = 75 ] && [ $again -lt 3 ] || exit $code
+            mkdir -p "chip-crash-$again" && mv emulator-out/* "chip-crash-$again/"
+            bash tools/start_emulators.sh
+          done
       - name: Results
         if: always()
         run: cat emulator-out/results.md >> "$GITHUB_STEP_SUMMARY" || true
@@ -92,6 +79,11 @@ jobs:
         run: |
           mkdir -p emulator-out && cd emulator-out
           shopt -s nullglob
+          for d in ../chip-crash-*; do
+            printf '\nأعيد الاختبار من أوله: تعطلت شريحة البلوتوث في المحاكي نفسه.\n' >> results.md
+            cp "$d/results.md" "$(basename "$d").md"
+            grep -ahE 'Abort message|HAL service died' "$d"/log-*.txt >> "$(basename "$d").md" || true
+          done
           for f in log-*.txt; do grep -aE ' [EWF] |Raff|Mesh|wifi|Gatt|Noise|app.raff' "$f" | grep -av 'Deduplication: Peer' | tail -9000 > "short-$f" || true; rm "$f"; done
           git init -q -b emulator-results-${{ matrix.try }}
           git add -A

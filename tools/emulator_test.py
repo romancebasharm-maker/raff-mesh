@@ -250,7 +250,12 @@ def run(a, b, c, apk, table, online):
             if p is a:
                 p.save("13-sign-in")
             p.tap(text="دخول", className="android.widget.TextView") if p.sees(text="دخول", className="android.widget.TextView") else p.tap(text="دخول")
-            wait(f"{p.letter} is signed in", lambda: p.sees(textStartsWith="حسابك في رف"), 60)
+
+            def signed_in():
+                if not p.sees(textStartsWith="حسابك في رف"):
+                    p.ui.swipe_ext("up", 0.5)  # back on the connection screen, the account is at its end
+                return p.sees(textStartsWith="حسابك في رف")
+            wait(f"{p.letter} is signed in", signed_in, 60)
         for p, other in ((a, 3), (c, 1)):
             wait(f"{p.letter} knows the other's account", lambda: p.rows(f"SELECT 1 FROM contacts WHERE account = {other}"), 240)
         c.open_chat(a)
@@ -309,7 +314,7 @@ def main():
     if port:
         fake_site.Site(int(port))
     phones = [Phone(s, l, n) for s, l, n in zip(sys.argv[2:5], "ABC", ("سارة", "عمر", "ليلى"))]
-    table, error = [], None
+    table, error, chip_crashed, app_crashed = [], None, False, False
     try:
         run(*phones, sys.argv[1], table, bool(port))
     except Exception as e:  # keep the evidence, then fail
@@ -319,12 +324,15 @@ def main():
             with open(f"{OUT}/failed-{p.letter}.xml", "w", encoding="utf-8") as f:
                 f.write(p.ui.dump_hierarchy() if p.ui else "")
     for p in phones:
+        log = p.adb("logcat", "-d", timeout=120)
         with open(f"{OUT}/log-{p.letter}.txt", "wb") as f:
-            f.write(p.adb("logcat", "-d", timeout=120))
+            f.write(log)
+        # The emulator's virtual chip lost its line to the emulator. Nothing an app does; it does not come back by itself.
+        chip_crashed = chip_crashed or b"Send error writing to UART" in log
         crash = p.adb("logcat", "-d", "-b", "crash").decode(errors="replace").strip()
         if APP in crash:
             print(f"crash on {p.letter}:\n{crash[:3000]}")
-            error = error or RuntimeError(f"app crashed on {p.letter}")
+            error, app_crashed = error or RuntimeError(f"app crashed on {p.letter}"), True
             with open(f"{OUT}/crash-{p.letter}.txt", "w", encoding="utf-8") as f:
                 f.write(crash)
     with open(f"{OUT}/results.md", "w", encoding="utf-8") as f:
@@ -334,6 +342,9 @@ def main():
         if error:
             f.write(f"\nفشل: {str(error)[:300]}\n")
     if error:
+        if chip_crashed and not app_crashed:
+            print(f"::warning::the emulator's Bluetooth chip crashed, after which: {str(error)[:600]}")
+            sys.exit(75)
         print(f"::error::{str(error)[:900]}")
         sys.exit(1)
 

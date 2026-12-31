@@ -5,7 +5,7 @@ name: emulators
 # On a signed/* branch it tests the signed APK in dist/ and, only if that passes, publishes it.
 on:
   push:
-    branches-ignore: [emulator-results]
+    branches-ignore: ['emulator-results*']
   workflow_dispatch:
 
 permissions:
@@ -15,6 +15,11 @@ jobs:
   three-phones:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Some faults showed up only in one run of three, so one pass proves little.
+    strategy:
+      fail-fast: false
+      matrix:
+        try: [1, 2, 3]
     env:
       IMAGE: system-images;android-34;default;x86_64
       APK: ${{ startsWith(github.ref, 'refs/heads/signed/') && 'dist/raff.apk' || 'app/build/outputs/apk/debug/app-debug.apk' }}
@@ -87,11 +92,11 @@ jobs:
         run: |
           mkdir -p emulator-out && cd emulator-out
           shopt -s nullglob
-          for f in log-*.txt; do grep -aE ' [EWF] |Raff|Mesh|wifi|Gatt|Noise|app.raff' "$f" | tail -4000 > "short-$f" || true; rm "$f"; done
-          git init -q -b emulator-results
+          for f in log-*.txt; do grep -aE ' [EWF] |Raff|Mesh|wifi|Gatt|Noise|app.raff' "$f" | grep -av 'Deduplication: Peer' | tail -9000 > "short-$f" || true; rm "$f"; done
+          git init -q -b emulator-results-${{ matrix.try }}
           git add -A
-          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q --allow-empty -m "Emulator run ${{ github.run_number }} of ${{ github.sha }}"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" emulator-results
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q --allow-empty -m "Emulator run ${{ github.run_number }} try ${{ matrix.try }} of ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" emulator-results-${{ matrix.try }}
 
   publish:
     needs: three-phones

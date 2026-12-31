@@ -15,6 +15,7 @@ class NoiseSessionManager(
     companion object {
         private const val TAG = "NoiseSessionManager"
         private const val FIRST_MESSAGE_SIZE = 32
+        private const val ANSWER_WAIT_MS = 10_000L
     }
 
     // RAFF: the same id the mesh announces, needed to settle who yields when both sides start at once.
@@ -57,8 +58,13 @@ class NoiseSessionManager(
     /**
      * SIMPLIFIED: Initiate handshake - no tie breaker, just start
      */
-    fun initiateHandshake(peerID: String): ByteArray {
+    fun initiateHandshake(peerID: String): ByteArray? {
         Log.d(TAG, "initiateHandshake($peerID)")
+
+        // RAFF: we have just answered this phone; starting over now would throw that answer away.
+        getSession(peerID)?.let {
+            if (!it.isInitiator && it.isHandshaking() && System.currentTimeMillis() - it.getCreationTime() < ANSWER_WAIT_MS) return null
+        }
 
         // Remove any existing session first
         removeSession(peerID)

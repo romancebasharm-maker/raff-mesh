@@ -5,6 +5,7 @@ import com.bitchat.android.noise.southernstorm.protocol.Noise
 import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class HandshakeTest {
@@ -38,7 +39,7 @@ class HandshakeTest {
     @Test fun `phones that start at the same moment still link`() = repeat(20) {
         val a = Phone()
         val b = Phone()
-        talk(listOf(Triple(a, b, a.manager.initiateHandshake(b.id)), Triple(b, a, b.manager.initiateHandshake(a.id))))
+        talk(listOf(Triple(a, b, a.manager.initiateHandshake(b.id)!!), Triple(b, a, b.manager.initiateHandshake(a.id)!!)))
         assertLinked(a, b)
     }
 
@@ -47,18 +48,28 @@ class HandshakeTest {
         val b = Phone()
         a.manager.initiateHandshake(b.id)
         b.manager.initiateHandshake(a.id)
-        talk(listOf(Triple(a, b, a.manager.initiateHandshake(b.id))))
-        talk(listOf(Triple(b, a, b.manager.initiateHandshake(a.id))))
-        if (!a.manager.hasEstablishedSession(b.id)) talk(listOf(Triple(a, b, a.manager.initiateHandshake(b.id))))
+        talk(listOf(Triple(a, b, a.manager.initiateHandshake(b.id)!!)))
+        talk(listOf(Triple(b, a, b.manager.initiateHandshake(a.id)!!)))
+        if (!a.manager.hasEstablishedSession(b.id)) talk(listOf(Triple(a, b, a.manager.initiateHandshake(b.id)!!)))
         assertLinked(a, b)
     }
 
     @Test fun `a phone that restarted links again at once`() = repeat(20) {
         val a = Phone()
         val b = Phone()
-        talk(listOf(Triple(a, b, a.manager.initiateHandshake(b.id))))
+        talk(listOf(Triple(a, b, a.manager.initiateHandshake(b.id)!!)))
         a.manager.shutdown()
-        talk(listOf(Triple(a, b, a.manager.initiateHandshake(b.id))))
+        talk(listOf(Triple(a, b, a.manager.initiateHandshake(b.id)!!)))
+        assertLinked(a, b)
+    }
+
+    /** Run 10 on the emulators: A answered B, then 1.6 s later its own timer started over and threw the answer away. */
+    @Test fun `a phone that has just answered does not start over`() = repeat(20) {
+        val a = Phone()
+        val b = Phone()
+        val answer = a.manager.processHandshakeMessage(b.id, b.manager.initiateHandshake(a.id)!!)!!
+        assertNull(a.manager.initiateHandshake(b.id))
+        talk(listOf(Triple(a, b, answer)))
         assertLinked(a, b)
     }
 }

@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from xml.etree import ElementTree
 
 import uiautomator2
 
@@ -50,13 +51,41 @@ class Phone:
                     raise
                 time.sleep(1)
 
+    def places(self, **what):
+        """Centres of the app's matching nodes, from one snapshot of the screen: a live node goes stale while things move."""
+        names = {"description": "content-desc", "className": "class"}
+        found = []
+        for node in ElementTree.fromstring(self.ui.dump_hierarchy()).iter("node"):
+            if node.get("package") == APP and all(
+                (node.get("text") or "").startswith(v) if k == "textStartsWith" else node.get(names.get(k, k)) == v
+                for k, v in what.items()
+            ):
+                left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+                found.append(((left + right) // 2, (top + bottom) // 2))
+        return found
+
     def sees(self, **what):
-        return self.on(lambda found: found.exists, **what)
+        return bool(self.places(**what))
 
     def tap(self, timeout=60, **what):
         wait(f"{self.letter}: {what}", lambda: self.sees(**what), timeout, quiet=True)
-        self.on(lambda found: found.click(), **what)
+        places = self.places(**what)
+        if places:
+            self.ui.click(*places[0])
         time.sleep(1)
+
+    def tap_until(self, opened, what, **target):
+        """Taps again if the tap landed while the screen was moving."""
+        def done():
+            if not opened():
+                places = self.places(**target)
+                if places and places[0][1] > 1400:  # under the bottom bar
+                    self.ui.swipe_ext("up", 0.5)
+                elif places:
+                    self.ui.click(*places[0])
+                time.sleep(2)
+            return opened()
+        wait(f"{self.letter}: {what}", done, 60, quiet=True)
 
     def tab(self, name):
         self.tap(text=name)
@@ -77,13 +106,7 @@ class Phone:
         if self.sees(text="إرسال"):
             return
         self.tab("المحادثات")
-
-        def opened():
-            if not self.sees(text="إرسال") and self.sees(textStartsWith=other.name):
-                self.on(lambda found: found.click(), textStartsWith=other.name)
-                time.sleep(2)
-            return self.sees(text="إرسال")
-        wait(f"{self.letter}: chat is open", opened, 60, quiet=True)
+        self.tap_until(lambda: self.sees(text="إرسال"), "chat is open", textStartsWith=other.name)
 
     def leave_chat(self):
         if self.sees(description="رجوع"):
@@ -94,6 +117,20 @@ class Phone:
 
     def wifi(self, on):
         self.shell(f"svc wifi {'enable' if on else 'disable'}")
+
+    def mobile_data(self):
+        """The emulator's modem sometimes does not come back when Wi-Fi goes; then no app has internet."""
+        def up():
+            networks = self.shell("dumpsys connectivity networks").splitlines()
+            return any("CELLULAR" in n and "&VALIDATED" in n for n in networks)
+        try:
+            wait(f"{self.letter} has mobile data", up, 45)
+        except RuntimeError:
+            print(f"{self.letter}: no mobile data, switching it off and on", flush=True)
+            self.shell("svc data disable")
+            time.sleep(3)
+            self.shell("svc data enable")
+            wait(f"{self.letter} has mobile data", up, 90)
 
     def rows(self, sql):
         with tempfile.TemporaryDirectory() as d:
@@ -141,6 +178,7 @@ def run(a, b, c, apk, table, online):
         p.adb("wait-for-device")
         p.shell("settings put global hide_error_dialogs 1; wm size 780x1688; wm density 320; "
                 "for s in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global $s 0; done")
+        p.shell("logcat -G 16M; setprop log.tag.bt_vhci_forwarder S")  # it fills the log while Bluetooth is off
         p.adb("install", "-r", apk, timeout=180, check=True)
         for permission in PERMISSIONS:
             p.shell(f"pm grant {APP} android.permission.{permission}")
@@ -243,13 +281,12 @@ def run(a, b, c, apk, table, online):
             p.tab("الاتصال")
             p.ui.swipe_ext("up", 0.5)  # with people around, the internet row starts under the bar
             time.sleep(1)
-            p.tap(text="دخول")
-            fields = p.ui(**FIELD)
-            fields[0].set_text(fake_site.PEOPLE[1 if p is a else 3][0])
-            fields[1].set_text(fake_site.PASSWORD)
+            p.tap_until(lambda: p.sees(**FIELD), "the sign-in screen is open", text="دخول")
+            p.on(lambda field: field.set_text(fake_site.PEOPLE[1 if p is a else 3][0]), **FIELD, instance=0)
+            p.on(lambda field: field.set_text(fake_site.PASSWORD), **FIELD, instance=1)
             if p is a:
                 p.save("13-sign-in")
-            p.tap(text="دخول", className="android.widget.TextView") if p.sees(text="دخول", className="android.widget.TextView") else p.tap(text="دخول")
+            p.tap(text="دخول")
 
             def signed_in():
                 if not p.sees(textStartsWith="حسابك في رف"):
@@ -266,6 +303,7 @@ def run(a, b, c, apk, table, online):
         for p in (a, c):
             p.bluetooth(False)
             p.wifi(False)
+            p.mobile_data()
         far, back = "أنا في البيت الآن، هل ما زلت هناك؟", "نعم، أراك غدًا"
         step("A اتحوّل للإنترنت لوحده", "تم", "A says it reaches C over the internet", lambda: a.sees(textStartsWith="تصله رسائلك عبر الإنترنت"), 120)
         a.write(far)
@@ -321,6 +359,8 @@ def main():
         error = e
         for p in phones:
             p.save("failed")
+            with open(f"{OUT}/network-{p.letter}.txt", "w", encoding="utf-8") as f:
+                f.write(p.shell("dumpsys connectivity networks; dumpsys telephony.registry | grep -iE 'mDataConnectionState|mServiceState'")[:20000])
             with open(f"{OUT}/failed-{p.letter}.xml", "w", encoding="utf-8") as f:
                 f.write(p.ui.dump_hierarchy() if p.ui else "")
     for p in phones:

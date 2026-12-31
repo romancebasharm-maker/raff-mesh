@@ -84,7 +84,7 @@ jobs:
             cp "$d/results.md" "$(basename "$d").md"
             grep -ahE 'Abort message|HAL service died' "$d"/log-*.txt >> "$(basename "$d").md" || true
           done
-          for f in log-*.txt; do grep -aE ' [EWF] |Raff|Mesh|wifi|Gatt|Noise|app.raff' "$f" | grep -av 'Deduplication: Peer' | tail -9000 > "short-$f" || true; rm "$f"; done
+          for f in log-*.txt; do grep -aE ' [EWF] |Raff|Mesh|wifi|Gatt|Noise|app.raff' "$f" | grep -avE 'Deduplication: Peer|bt_vhci_forwarder|QueryController' | tail -9000 > "short-$f" || true; rm "$f"; done
           git init -q -b emulator-results-${{ matrix.try }}
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q --allow-empty -m "Emulator run ${{ github.run_number }} try ${{ matrix.try }} of ${{ github.sha }}"

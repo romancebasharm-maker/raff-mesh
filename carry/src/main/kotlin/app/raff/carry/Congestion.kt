@@ -27,4 +27,19 @@ data class Congestion(
     val fanout: Int = 4,
     /** Below this many neighbours, everyone gets it: picking four of five would just add a delay. */
     val fanoutWhenFewerThan: Int = 6,
+    /**
+     * Neighbours this phone keeps active at once. A phone in a hall can see fifty others; working
+     * all of them means fifty offers per packet. Past this many, the active set is re-picked at
+     * random every tick, so every neighbour still gets a turn without any of them being worked on
+     * every time. The recipient of a packet is always reachable whether or not it is in the set.
+     * 0 = every neighbour stays active (the old behaviour).
+     */
+    val degree: Int = 6,
+    /**
+     * Offers one phone makes for one packet, ever. A phone carrying mail for someone else never learns
+     * that it was delivered — the receipt goes to the writer, not to the courier — so without a cap it
+     * keeps re-offering a packet that already arrived, once a second at first, until it ages out.
+     * 0 = no cap.
+     */
+    val maxOffersPerPacket: Int = 20,
 )

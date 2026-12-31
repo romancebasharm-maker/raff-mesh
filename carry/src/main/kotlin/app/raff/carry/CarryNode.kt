@@ -50,8 +50,21 @@ class CarryNode(
 
     private var present = emptySet<String>()
 
+    /**
+     * The neighbours this phone is working right now: at most [Congestion.degree] of [peers], re-picked
+     * every tick. Kept separate from [peers] because a phone still needs every link for delivery and
+     * for its own mail, but does not have to offer to every one of them.
+     */
+    private var active: Set<String> = emptySet()
+
+    /** Neighbours kept active, for tests and the debug screen. */
+    val activePeers: Int get() = active.size
+
     /** Recent offer timestamps, for [Congestion.maxOffersPerMinute]. */
     private val offerTimes = ArrayDeque<Long>()
+
+    /** Offers made per packet id, for [Congestion.maxOffersPerPacket]. */
+    private val offersPerPacket = HashMap<String, Int>()
 
     /** How this node behaved, for tests and the debug screen. */
     var offersSent: Int = 0
@@ -90,6 +103,7 @@ class CarryNode(
     @Synchronized
     fun tick() {
         val now = clock()
+        resample()
         if (peers != present) {
             val appeared = peers - present
             present = peers.toSet()
@@ -125,9 +139,13 @@ class CarryNode(
     @Synchronized
     override fun onPeerConnected(peerId: String) {
         peers.add(peerId)
+        resample()
         store.packets().forEach {
             if (it.to == peerId || it.from == me) retries.remove(it.id)
-            offer(it, peerId)
+            // A neighbour outside the active set is not offered to: the next tick re-picks the set and
+            // offers again, so nothing is lost, and a crowded room stops turning every arrival into
+            // one offer per held packet.
+            if (peerId in active || it.to == peerId) offer(it, peerId)
         }
     }
 
@@ -185,12 +203,15 @@ class CarryNode(
 
     private fun receiveReceipt(p: Packet) {
         val confirmed = sealer.open(p.from, p.id, p.body)?.decodeToString()
-        val sent = store.packets().find { it.id == p.acks && it.from == me }
+        // Whoever holds the packet may clear it: the writer, or a phone carrying it for the writer. Only
+        // the writer used to match, so a carrier never cleared its copy and kept offering the same packet
+        // on every retry, which is what a duplicated radio delivery turned into a burst.
+        val sent = store.packets().find { it.id == p.acks }
         if (confirmed != p.acks || sent?.to != p.from) return
         store.add(p)
         forget(p.id)
         forget(p.acks)
-        onReceipt(p.acks)
+        if (sent.from == me) onReceipt(p.acks)
     }
 
     private fun showReady(from: String) {
@@ -216,6 +237,13 @@ class CarryNode(
         for (peer in targets(p, except)) offer(p, peer)
     }
 
+    /** Picks which neighbours are worked this cycle. Cheap, and only changes the set when it must. */
+    private fun resample() {
+        val degree = congestion.degree
+        active = if (degree <= 0 || peers.size <= degree) peers.toSet()
+        else peers.shuffled(random).take(degree).toSet()
+    }
+
     /**
      * Who gets this packet on this hop.
      *
@@ -226,7 +254,9 @@ class CarryNode(
      * handing the packet to the person it is for is delivery, not relaying.
      */
     private fun targets(p: Packet, except: String?): List<String> {
-        val all = peers.filter { it != except && it != p.from }
+        val all = active.filter { it != except && it != p.from }.toMutableList()
+        // Delivery is never subject to the active set: if the recipient is a neighbour, it is offered to.
+        if (p.to in peers && p.to != except && p.to != p.from && p.to !in all) all.add(p.to)
         if (all.isEmpty()) return all
         if (all.size < congestion.fanoutWhenFewerThan) return all
         val picked = all.filter { it == p.to }.toMutableList()
@@ -255,12 +285,23 @@ class CarryNode(
             return
         }
         if (!takeOfferSlot(clock())) return
+        val cap = congestion.maxOffersPerPacket
+        val made = offersPerPacket.getOrPut(p.id) { 0 }
+        if (cap > 0 && made >= cap) return
+        offersPerPacket[p.id] = made + 1
         var out = p
         if (peer != p.to) {
             if (trustRadio && p.to in peers) return
             val handed = handedTo.getOrPut(p.id) { HashSet() }
             val first = peer !in handed
-            if (first) {
+            // A sparse neighbourhood is a chain, not a crowd: two neighbours mean the packet has to travel
+            // on whole, because halving it every hop runs out of copies after four and the rest of the line
+            // never hears the message. Spraying only starts where there are enough neighbours to spray to.
+            val sparse = peers.size < congestion.fanoutWhenFewerThan
+            if (first && sparse) {
+                handed.add(peer)
+                out = p
+            } else if (first) {
                 if (handed.size >= maxHandovers) return
                 // Spray-and-wait: a courier that meets a NEW courier gives it half of what it still holds and
                 // keeps the other half to deliver itself. One copy left means it is ours to hand over.
@@ -306,6 +347,7 @@ class CarryNode(
         handedTo.remove(id)
         retries.remove(id)
         budget.remove(id)
+        offersPerPacket.remove(id)
     }
 
     private fun receiptId(messageId: String) = "r:$messageId"

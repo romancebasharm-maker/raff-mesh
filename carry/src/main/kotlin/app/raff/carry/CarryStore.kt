@@ -18,15 +18,24 @@ interface CarryStore {
     fun setLastShownSeq(from: String, seq: Long)
 }
 
-class MemoryCarryStore : CarryStore {
+/**
+ * [seenTtlMs] is how long a handled id is remembered for duplicate rejection, and [clock] is the
+ * phone's own clock. Both are for [SeenCache]: a crowd hands the same packet around many times, and
+ * a set that never forgets only grows. 0 keeps an id until the cache is full.
+ */
+class MemoryCarryStore(
+    clock: () -> Long = { 0L },
+    seenTtlMs: Long = 2 * 60_000L,
+    maxSeen: Int = 20_000,
+) : CarryStore {
     private val seqs = HashMap<String, Long>()
-    private val seen = HashSet<String>()
+    private val seen = SeenCache(seenTtlMs, maxSeen, clock)
     private val held = LinkedHashMap<String, Packet>()
     private val shown = HashMap<String, Long>()
 
     override fun nextSeq(to: String) = seqs.merge(to, 1L, Long::plus)!!
     override fun add(packet: Packet): Boolean {
-        if (!seen.add(packet.id)) return false
+        if (!seen.markSeen(packet.id)) return false
         held[packet.id] = packet
         return true
     }
@@ -34,7 +43,7 @@ class MemoryCarryStore : CarryStore {
         if (packet.id in held) held[packet.id] = packet else add(packet)
     }
 
-    override fun hasSeen(id: String) = id in seen
+    override fun hasSeen(id: String) = seen.hasSeen(id)
     override fun packets() = held.values.toList()
     override fun drop(id: String) { held.remove(id) }
     override fun lastShownSeq(from: String) = shown[from] ?: 0L

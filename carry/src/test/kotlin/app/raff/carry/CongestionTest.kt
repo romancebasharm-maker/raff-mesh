@@ -24,7 +24,7 @@ class CongestionTest {
         congestion: Congestion,
         got: MutableList<Delivery> = mutableListOf(),
     ): CarryNode = CarryNode(
-        net.transport(id), MemoryCarryStore(), PlainSealer(id), clock = { net.nowMs },
+        net.transport(id), MemoryCarryStore(clock = { net.nowMs }), PlainSealer(id), clock = { net.nowMs },
         congestion = congestion,
         onMessage = { got.add(it) },
     )
@@ -91,8 +91,15 @@ class CongestionTest {
         assertTrue(hub.offersSent >= 1)
     }
 
-    private fun crowd(phones: Int, congestion: Congestion, messages: Int = 10): Triple<Int, Long, Int> {
+    private fun crowd(
+        phones: Int,
+        congestion: Congestion,
+        messages: Int = 10,
+        duplicatePackets: Boolean = false,
+        limitMs: Long = 300_000,
+    ): Triple<Int, Long, Int> {
         val net = SimNetwork()
+        net.duplicatePackets = duplicatePackets
         val inbox = HashMap<String, MutableList<Delivery>>()
         val nodes = (1..phones).map { n ->
             val id = "P%03d".format(n)
@@ -108,9 +115,16 @@ class CongestionTest {
         repeat(messages) { nodes[0].send("P%03d".format(phones), "m$it") }
         var ms = 0L
         val target = inbox.getValue("P%03d".format(phones))
-        while (ms < 300_000 && target.size < messages) { net.run(1_000); ms += 1_000 }
+        while (ms < limitMs && target.size < messages) { net.run(1_000); ms += 1_000 }
         val blocked = nodes.sumOf { it.offersBlockedByRate }
-        println("crowd phones=$phones fanout=${congestion.fanout} cap=${congestion.maxOffersPerMinute}: ${target.size}/$messages in ${ms}ms, blocked=$blocked, offers=${nodes.sumOf { it.offersSent }}")
+        val offers = nodes.sumOf { it.offersSent }
+        val perMessage = if (messages == 0) 0.0 else offers.toDouble() / messages
+        println(
+            "crowd phones=$phones fanout=${congestion.fanout} degree=${congestion.degree} " +
+                "cap=${congestion.maxOffersPerMinute} dup=$duplicatePackets: " +
+                "${target.size}/$messages in ${ms}ms, blocked=$blocked, offers=$offers " +
+                "(%.1f per message), receivedCopies=${target.size}".format(perMessage)
+        )
         return Triple(target.size, ms, blocked)
     }
 
@@ -126,9 +140,121 @@ class CongestionTest {
         assertTrue(ms <= 10_000, "took ${ms}ms")
     }
 
+    @Test fun `one hundred phones`() {
+        val (got, ms, _) = crowd(100, Congestion(), messages = 10)
+        assertEquals(10, got, "a message was lost in a 100-phone crowd")
+        assertTrue(ms <= 30_000, "took ${ms}ms")
+    }
+
     @Test fun `two hundred phones`() {
         val (got, ms, _) = crowd(200, Congestion(), messages = 5)
         assertEquals(5, got, "a message was lost in a 200-phone crowd")
         assertTrue(ms <= 30_000, "took ${ms}ms")
+    }
+
+    @Test fun `a packet the radio hands over twice is shown once`() {
+        val net = SimNetwork()
+        net.duplicatePackets = true // every send is delivered twice, as a flaky radio does
+        val got = mutableListOf<Delivery>()
+        val a = node(net, "A", Congestion())
+        node(net, "B", Congestion(), got)
+        net.connect("A", "B"); net.run()
+
+        a.send("B", "once")
+        net.run(5_000)
+
+        assertEquals(listOf("once"), got.map { it.text }, "the duplicate reached the screen")
+    }
+
+    @Test fun `a duplicated relay does not become a burst`() {
+        val net = SimNetwork()
+        net.duplicatePackets = true
+        val got = mutableListOf<Delivery>()
+        val a = node(net, "A", Congestion())
+        val b = node(net, "B", Congestion())
+        node(net, "C", Congestion(), got)
+        net.connect("A", "B"); net.connect("B", "C"); net.run()
+
+        a.send("C", "relayed")
+        net.run(5_000)
+
+        // The radio hands every packet over twice. C must still show it once, whatever the relay does.
+        assertEquals(listOf("relayed"), got.map { it.text }, "the duplicate was shown twice")
+        println("duplicated relay: B offered ${b.offersSent} times (message + receipts), C showed ${got.size}")
+    }
+
+    @Test fun `an id is forgotten once its ttl passes`() {
+        // A cache on a movable clock, to prove the window really closes.
+        var now = 0L
+        val moving = SeenCache(ttlMs = 2_000, clock = { now })
+        assertTrue(moving.markSeen("id-1"), "a fresh id was rejected")
+        assertTrue(!moving.markSeen("id-1"), "the same id inside the window was accepted again")
+        now = 2_500
+        assertTrue(moving.markSeen("id-1"), "the id was not forgotten after its ttl")
+        assertEquals(1, moving.size())
+    }
+
+    @Test fun `one packet is offered a bounded number of times`() {
+        val net = SimNetwork()
+        val hub = node(net, "HUB", Congestion(relayProbability = 1.0, maxOffersPerPacket = 3))
+        (1..6).forEach { node(net, "L$it", Congestion(relayProbability = 1.0)) }
+        (1..6).forEach { net.connect("HUB", "L$it") }
+        net.run()
+
+        // Nobody in range is the recipient: every offer is a relay, and the cap must hold.
+        hub.send("STRANGER", "relayed mail")
+        repeat(60) { net.run(1_000); hub.tick() }
+
+        assertEquals(3, hub.offersSent, "the packet was offered ${hub.offersSent} times past a cap of 3")
+    }
+
+    @Test fun `a phone keeps only six neighbours active in a crowd`() {
+        val net = SimNetwork()
+        val nodes = (1..30).map { n ->
+            val id = "P%02d".format(n)
+            node(net, id, Congestion())
+        }
+        for (i in nodes.indices) for (j in i + 1 until nodes.size) {
+            net.connect("P%02d".format(i + 1), "P%02d".format(j + 1))
+        }
+        net.run()
+        nodes.forEach { it.tick() }
+
+        assertEquals(6, nodes[0].activePeers, "a phone in a 30-phone crowd worked every neighbour")
+    }
+
+    @Test fun `a line of twenty phones delivers end to end`() {
+        // Every phone hears only the one in front and the one behind: the fanout must not break the chain.
+        val net = SimNetwork()
+        val got = mutableListOf<Delivery>()
+        val line = (1..20).map { n ->
+            val id = "L%02d".format(n)
+            node(net, id, Congestion(), if (n == 20) got else mutableListOf())
+        }
+        for (i in 0 until line.size - 1) net.connect("L%02d".format(i + 1), "L%02d".format(i + 2))
+        net.run()
+
+        line[0].send("L20", "down the line", ttl = 25)
+        var ms = 0L
+        while (ms < 120_000 && got.isEmpty()) { net.run(1_000); ms += 1_000; line.forEach { it.tick() } }
+
+        assertEquals(listOf("down the line"), got.map { it.text }, "the line did not carry it end to end")
+        println("line of 20: delivered in ${ms}ms, hops=${got.firstOrNull()?.hops}, offers=${line.sumOf { it.offersSent }}")
+    }
+
+    @Test fun `a line of twenty stops at the default hop limit`() {
+        // Same line, default ttl: a chain longer than seven hops cannot be crossed. Recorded, not fixed.
+        val net = SimNetwork()
+        val got = mutableListOf<Delivery>()
+        val line = (1..20).map { n ->
+            node(net, "L%02d".format(n), Congestion(), if (n == 20) got else mutableListOf())
+        }
+        for (i in 0 until line.size - 1) net.connect("L%02d".format(i + 1), "L%02d".format(i + 2))
+        net.run()
+
+        line[0].send("L20", "too far")
+        repeat(120) { net.run(1_000); line.forEach { it.tick() } }
+
+        assertEquals(emptyList(), got.map { it.text }, "a 20-hop line is supposed to stop before the end")
     }
 }

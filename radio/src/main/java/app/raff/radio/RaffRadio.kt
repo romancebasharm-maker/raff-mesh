@@ -82,6 +82,12 @@ class RaffRadio(
         }
     }
 
+    /** The Ed25519 public key of this phone, as bitchat stores it. null before Bluetooth has started. */
+    fun signingPublicKey(): ByteArray? = mesh?.signingPublicKey()
+
+    /** Signs with the same key bitchat signs its packets with. null when Bluetooth has not started. */
+    fun sign(data: ByteArray): ByteArray? = mesh?.sign(data)
+
     fun send(key: String, packet: ByteArray) = say(key, PREFIX + Base64.encodeToString(packet, Base64.NO_WRAP))
 
     /** How to reach this phone over Wi-Fi. */

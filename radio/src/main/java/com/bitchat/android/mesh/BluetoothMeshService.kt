@@ -47,6 +47,15 @@ class BluetoothMeshService(private val context: Context) {
 
     // My peer identification - derived from persisted Noise identity fingerprint (first 16 hex chars)
     val myPeerID: String = encryptionService.getIdentityFingerprint().take(16)
+
+    /**
+     * This phone's Ed25519 identity, and the ability to sign with it. The site needs both before it can
+     * accept a message this phone wrote through another phone's connection: the public key to check the
+     * signature, the signature to prove the text is ours. Nothing is sent anywhere by itself.
+     */
+    fun signingPublicKey(): ByteArray? = encryptionService.getSigningPublicKey()
+
+    fun sign(data: ByteArray): ByteArray? = encryptionService.signData(data)
     private val peerManager = PeerManager()
     private val fragmentManager = FragmentManager()
     private val securityManager = SecurityManager(encryptionService, myPeerID)

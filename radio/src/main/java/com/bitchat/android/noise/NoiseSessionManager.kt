@@ -2,6 +2,7 @@ package com.bitchat.android.noise
 
 import android.util.Log
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -15,10 +16,11 @@ class NoiseSessionManager(
     companion object {
         private const val TAG = "NoiseSessionManager"
         private const val FIRST_MESSAGE_SIZE = 32
-        private const val ANSWER_WAIT_MS = 10_000L
+        private const val ASK_SIZE = 16
+        private const val ANSWER_WAIT_MS = 5_000L
     }
 
-    // RAFF: the same id the mesh announces, needed to settle who yields when both sides start at once.
+    // RAFF: the same id the mesh announces, needed to settle which of the two starts.
     private val localPeerID = MessageDigest.getInstance("SHA-256").digest(localStaticPublicKey)
         .joinToString("") { "%02x".format(it) }.take(16)
     
@@ -61,10 +63,14 @@ class NoiseSessionManager(
     fun initiateHandshake(peerID: String): ByteArray? {
         Log.d(TAG, "initiateHandshake($peerID)")
 
-        // RAFF: we have just answered this phone; starting over now would throw that answer away.
+        // RAFF: a handshake with this phone is under way; starting over now would throw it away.
         getSession(peerID)?.let {
             if (!it.isInitiator && it.isHandshaking() && System.currentTimeMillis() - it.getCreationTime() < ANSWER_WAIT_MS) return null
         }
+
+        // RAFF: of any two phones only the lower id opens the handshake. The other asks it to, which also covers
+        // the case where the lower one still believes in a session this phone lost. Random, so no ask looks like a copy.
+        if (localPeerID > peerID) return ByteArray(ASK_SIZE).also { SecureRandom().nextBytes(it) }
 
         // Remove any existing session first
         removeSession(peerID)
@@ -98,11 +104,18 @@ class NoiseSessionManager(
         try {
             var session = getSession(peerID)
 
-            // RAFF: a first message means the other side is starting afresh. Upstream failed both sides here,
-            // and two phones retrying in step never linked. Now the lower id's handshake wins.
-            if (session != null && message.size == FIRST_MESSAGE_SIZE) {
-                if (session.isInitiator && session.isHandshaking() && localPeerID < peerID) return null
-                removeSession(peerID)
+            // RAFF: the other phone asks us to start, unless we have just done so.
+            if (message.size == ASK_SIZE) {
+                val underway = session != null && session.isInitiator && session.isHandshaking() &&
+                    System.currentTimeMillis() - session.getCreationTime() < ANSWER_WAIT_MS
+                return if (localPeerID < peerID && !underway) initiateHandshake(peerID) else null
+            }
+
+            // RAFF: a first message means the other side is starting afresh, and only the lower id may.
+            // Upstream let both start, each refused the other's, and phones retrying in step never linked.
+            if (message.size == FIRST_MESSAGE_SIZE) {
+                if (localPeerID < peerID) return null
+                if (session != null) removeSession(peerID)
                 session = null
             }
 

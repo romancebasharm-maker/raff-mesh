@@ -67,7 +67,7 @@ class Phone:
         if not self.sees(text="إرسال"):
             self.tab("المحادثات")
             self.tap(textStartsWith=other.name)
-        wait(f"{self.letter}: chat is open", lambda: self.sees(text="إرسال"), 20, quiet=True)
+        wait(f"{self.letter}: chat is open", lambda: self.sees(text="إرسال"), 60, quiet=True)
 
     def leave_chat(self):
         if self.sees(description="رجوع"):

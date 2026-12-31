@@ -32,14 +32,17 @@ class CongestionTest {
     @Test fun `a phone that relays nothing passes nothing on`() {
         val net = SimNetwork()
         val got = mutableListOf<Delivery>()
-        // B is the only road from A to C, and B refuses to relay.
-        node(net, "A", Congestion(relayProbability = 0.0))
+        /* A writes to C. B is not connected to C at all: it can only hand the packet to a
+           carrier (D), and that hand-off is what a refusing phone skips. B handing mail to the
+           destination itself is never skipped — that is delivery, not relaying. */
+        val a = node(net, "A", Congestion(relayProbability = 1.0))
         val b = node(net, "B", Congestion(relayProbability = 0.0))
-        val c = node(net, "C", Congestion(relayProbability = 0.0), got)
-        net.connect("A", "B"); net.connect("B", "C"); net.run()
+        node(net, "D", Congestion(relayProbability = 1.0))
+        node(net, "C", Congestion(relayProbability = 1.0), got)
+        net.connect("A", "B"); net.connect("B", "D"); net.connect("D", "C"); net.run()
 
-        b.send("A", "hello")
-        net.run(5_000)
+        a.send("C", "hello")
+        net.run(30_000)
 
         assertEquals(emptyList(), got.map { it.text }, "C heard a message B refused to relay")
         assertTrue(b.offersSkippedByChance > 0, "the relay skip never fired")

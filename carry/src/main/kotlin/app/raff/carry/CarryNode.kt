@@ -1,6 +1,7 @@
 package app.raff.carry
 
 import java.util.TreeMap
+import kotlin.random.Random
 import java.util.UUID
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.decodeFromByteArray
@@ -18,12 +19,16 @@ class CarryNode(
     private val sealer: Sealer,
     private val clock: () -> Long,
     private val gapWaitMs: Long = 30_000,
-    private val retryMs: Long = 30_000,
-    private val keepMs: Long = 72 * 3_600_000L,
+    // 31 Dec 2026: 1s, doubling to a 60s ceiling, with jitter — a flat 30s retry made every phone in
+    // range offer on the same beat, and a packet could wait half a minute for a link that was already up.
+    private val retryMs: Long = 1_000,
+    private val maxRetryMs: Long = 60_000,
+    private val keepMs: Long = 24 * 3_600_000L,
     private val maxCarried: Int = 1_000,
     private val maxHandovers: Int = 4,
     private val onMessage: (Delivery) -> Unit = {},
     private val onReceipt: (String) -> Unit = {},
+    private val log: (String) -> Unit = {},
 ) : TransportListener {
     private val me = transport.localId
     private val peers = LinkedHashSet<String>()
@@ -32,6 +37,7 @@ class CarryNode(
 
     private class Retry(var at: Long, var delay: Long)
     private val retries = HashMap<String, Retry>()
+    private val random = Random(System.nanoTime())
 
     private var present = emptySet<String>()
 
@@ -51,6 +57,14 @@ class CarryNode(
         keepAndOffer(Packet(id, me, to, store.nextSeq(to), ttl, 0, now, body, arrivedAtMs = now))
         return id
     }
+
+    /**
+     * Addresses we are holding unconfirmed mail for. A carrier must be allowed to reach them even when
+     * they are strangers to us: that is what carrying means. The radio reads this to decide whom to link to.
+     */
+    @Synchronized
+    fun destinations(): Set<String> =
+        store.packets().filter { it.to != me && it.acks.isEmpty() }.map { it.to }.toSet()
 
     /** Call now and then: gives up on gaps, repeats what is unconfirmed, and drops what is too old. */
     @Synchronized
@@ -78,9 +92,12 @@ class CarryNode(
         if (peers.isEmpty()) return
         val retry = retries.getOrPut(p.id) { Retry(now + retryMs, retryMs) }
         if (now < retry.at) return
-        // Mail of others keeps slowing down so a busy hall is not flooded; the sender's own does not.
-        retry.delay = if (p.from == me) minOf(retry.delay * 2, 10 * retryMs) else retry.delay * 2
-        retry.at = now + retry.delay
+        // Doubles to the ceiling, for our own mail and other people's alike. It used to be unbounded for
+        // other people's mail, so a carried packet stopped being offered within minutes.
+        retry.delay = minOf(retry.delay * 2, maxRetryMs)
+        // +/-25% so two phones that met at the same moment do not keep offering in lockstep.
+        val jitter = (retry.delay / 4.0 * (random.nextDouble() * 2 - 1)).toLong()
+        retry.at = now + retry.delay + jitter
         // No receipt although the recipient looks present: the radio may be wrong, so let others carry it too.
         peers.forEach { offer(p, it, trustRadio = false) }
     }
@@ -131,7 +148,11 @@ class CarryNode(
     }
 
     private fun receiveMessage(p: Packet) {
-        if (open(p) == null) return
+        if (open(p) == null) {
+            // Silent before: the packet was dropped with no receipt and no trace.
+            log("drop id=${p.id.take(8)} from=${p.from.take(8)}: could not open it")
+            return
+        }
         store.add(p)
         waiting.getOrPut(p.from) { TreeMap() }[p.seq] = p
         val id = receiptId(p.id)
@@ -183,6 +204,13 @@ class CarryNode(
             if (peer !in handed && handed.size >= maxHandovers) return
             handed.add(peer)
         }
+        // 31 Dec 2026: the emulator run failed with no way to tell a missing link from a dropped packet.
+        // One line per offer, ids truncated, no message text.
+        log(
+            "offer id=${p.id.take(8)} from=${p.from.take(8)} to=${p.to.take(8)} peer=${peer.take(8)} " +
+                "ttl=${p.ttl} hops=${p.hops} peers=${peers.size} appeared=${present.size} " +
+                "direct=${peer == p.to} linked=${peer in present}"
+        )
         transport.send(peer, ProtoBuf.encodeToByteArray(p.with(ttl = p.ttl - 1, hops = p.hops + 1, arrivedAtMs = 0)))
     }
 

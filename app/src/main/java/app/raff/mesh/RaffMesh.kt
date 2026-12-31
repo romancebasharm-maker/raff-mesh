@@ -130,13 +130,15 @@ class RaffMesh private constructor(private val context: Context) {
                     nearby, RoomCarryStore(dao), NoiseSealer(privateKey), System::currentTimeMillis,
                     onMessage = ::received,
                     onReceipt = dao::markDelivered,
+                    log = { android.util.Log.d("RaffCarry", it) },
                 )
                 val heard = { from: String, packet: ByteArray -> scope.launch { nearby.listener?.onPacket(from, packet) }; Unit }
                 wifi = SocketLink(address, onPacket = heard)
                 radio = RaffRadio(
                     context,
                     allowed = { Permissions.radioGranted(context) },
-                    wanted = { contactKeys },
+                    // A carrier must reach the recipient of the mail it holds, friend or not.
+                    wanted = { contactKeys + (node?.destinations().orEmpty()) },
                     onPeers = ::found,
                     onPacket = heard,
                     onWifiOffer = { from, offer -> if (Permissions.wifiGranted(context)) wifi?.accept(from, offer, networks::dial) },

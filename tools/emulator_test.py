@@ -384,11 +384,21 @@ def main():
         # The emulator's virtual chip lost its line to the emulator. Nothing an app does; it does not come back by itself.
         chip_crashed = chip_crashed or b"Send error writing to UART" in log
         crash = p.adb("logcat", "-d", "-b", "crash").decode(errors="replace").strip()
+        # The test takes B's Bluetooth permission back on purpose (the revoke step above).
+        # Android kills the process for that, and the kill lands in the crash buffer.
+        # That is the system obeying the test, not the app crashing.
+        crash = "\n".join(
+            line for line in crash.splitlines() if "permissions revoked" not in line
+        )
         if APP in crash:
             print(f"crash on {p.letter}:\n{crash[:3000]}")
             error, app_crashed = error or RuntimeError(f"app crashed on {p.letter}"), True
             with open(f"{OUT}/crash-{p.letter}.txt", "w", encoding="utf-8") as f:
                 f.write(crash)
+        else:
+            # Keep the buffer anyway: next time the check fires, the evidence is in the branch.
+            with open(f"{OUT}/crash-{p.letter}.txt", "w", encoding="utf-8") as f:
+                f.write(crash or "(empty)")
     with open(f"{OUT}/results.md", "w", encoding="utf-8") as f:
         f.write("| الخطوة | النتيجة | الزمن (ث) |\n|---|---|---|\n")
         for label, result, seconds in table:

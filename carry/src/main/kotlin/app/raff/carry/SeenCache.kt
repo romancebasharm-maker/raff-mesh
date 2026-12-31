@@ -40,6 +40,13 @@ class SeenCache(
         return true
     }
 
+    /** Puts an id in with the time it was seen, for a cache rebuilt from storage at start-up. */
+    fun remember(id: String, seenAt: Long) {
+        at.remove(id)
+        at[id] = seenAt
+        prune(clock())
+    }
+
     fun size(): Int = at.size
 
     /** Drops the ids that were remembered from before [now] backwards past [ttlMs]. */

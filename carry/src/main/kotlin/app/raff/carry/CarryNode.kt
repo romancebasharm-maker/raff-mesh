@@ -81,7 +81,15 @@ class CarryNode(
         transport.listener = this
     }
 
-    /** Returns the message id, or null when it cannot be sealed for [to]. [ttl] is the maximum number of hops. */
+    /**
+     * Returns the message id, or null when it cannot be sealed for [to].
+     *
+     * [ttl] is the maximum number of hops. The default of 7 is sized for a hall: the message goes
+     * straight to the person in front of the writer, so a handful of hops is already generous. A
+     * linear network — one phone in range of only the phone before and after it — needs one hop per
+     * phone, so a line of twenty needs a ttl of twenty or more. Raise it for that shape; do not
+     * assume 7 covers it.
+     */
     @Synchronized
     fun send(to: String, text: String, kind: Kind = Kind.TEXT, ttl: Int = 7): String? {
         val id = UUID.randomUUID().toString()

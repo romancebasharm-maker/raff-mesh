@@ -119,11 +119,12 @@ class CongestionTest {
         val blocked = nodes.sumOf { it.offersBlockedByRate }
         val offers = nodes.sumOf { it.offersSent }
         val perMessage = if (messages == 0) 0.0 else offers.toDouble() / messages
+        val maxHops = inbox.values.flatten().maxOfOrNull { it.hops } ?: 0
         println(
             "crowd phones=$phones fanout=${congestion.fanout} degree=${congestion.degree} " +
                 "cap=${congestion.maxOffersPerMinute} dup=$duplicatePackets: " +
                 "${target.size}/$messages in ${ms}ms, blocked=$blocked, offers=$offers " +
-                "(%.1f per message), receivedCopies=${target.size}".format(perMessage)
+                "(%.1f per message), maxHops=$maxHops, receivedCopies=${target.size}".format(perMessage)
         )
         return Triple(target.size, ms, blocked)
     }
@@ -256,5 +257,46 @@ class CongestionTest {
         repeat(120) { net.run(1_000); line.forEach { it.tick() } }
 
         assertEquals(emptyList(), got.map { it.text }, "a 20-hop line is supposed to stop before the end")
+    }
+
+    @Test fun `a hall where each phone hears only ten others still reaches everyone`() {
+        // A real hall is not all-to-all: 200 phones, each hearing ten others. The recipient is rarely a
+        // neighbour, so the packet has to travel. This is where the hop count actually matters.
+        val phones = 200
+        val net = SimNetwork()
+        val rng = kotlin.random.Random(7)
+        val inbox = HashMap<String, MutableList<Delivery>>()
+        val nodes = (1..phones).map { n ->
+            val id = "H%03d".format(n)
+            val got = mutableListOf<Delivery>()
+            inbox[id] = got
+            node(net, id, Congestion(), got)
+        }
+        val links = HashSet<Set<Int>>()
+        for (i in 1..phones) {
+            var added = 0
+            while (added < 10) {
+                val j = rng.nextInt(1, phones + 1)
+                if (j == i || !links.add(setOf(i, j))) continue
+                added++
+            }
+        }
+        links.forEach { pair ->
+            val (a, b) = pair.toList()
+            net.connect("H%03d".format(a), "H%03d".format(b))
+        }
+        net.run()
+
+        repeat(5) { nodes[0].send("H%03d".format(phones), "m$it") }
+        var ms = 0L
+        val target = inbox.getValue("H%03d".format(phones))
+        while (ms < 120_000 && target.size < 5) { net.run(1_000); ms += 1_000; nodes.forEach { it.tick() } }
+
+        val maxHops = inbox.values.flatten().maxOfOrNull { it.hops } ?: 0
+        println(
+            "partial hall phones=$phones neighbours=10: ${target.size}/5 in ${ms}ms, " +
+                "maxHops=$maxHops, offers=${nodes.sumOf { it.offersSent }}, blocked=${nodes.sumOf { it.offersBlockedByRate }}"
+        )
+        assertEquals(5, target.size, "a message was lost in a partly-connected hall")
     }
 }

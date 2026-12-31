@@ -84,6 +84,23 @@ class RaffRadio(
 
     fun send(key: String, packet: ByteArray) = say(key, PREFIX + Base64.encodeToString(packet, Base64.NO_WRAP))
 
+    /**
+     * The neighbour to hand a packet for [key] to, from bitchat's own source-routing graph
+     * (`RoutePlanner` over the gossip topology). null when the graph does not know the way yet, and
+     * then carry relays as it always did.
+     */
+    fun nextHop(key: String): String? {
+        val service = mesh ?: return null
+        val target = service.getPeerNicknames().keys
+            .find { service.getPeerInfo(it)?.noisePublicKey?.hex() == key } ?: return null
+        val path = com.bitchat.android.services.meshgraph.RoutePlanner.shortestPath(service.myPeerID, target)
+        if (path == null || path.size < 2) return null
+        val hop = path[1]
+        // Straight to the recipient: the key we were given is already the next hop.
+        if (hop == target) return key
+        return service.getPeerInfo(hop)?.noisePublicKey?.hex()
+    }
+
     /** How to reach this phone over Wi-Fi. */
     fun offerWifi(key: String, offer: String) = say(key, OFFER + offer)
 

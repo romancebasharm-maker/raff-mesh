@@ -111,6 +111,9 @@ class RaffMesh private constructor(private val context: Context) {
             if (wifi?.send(peerId, packet) != true) radio?.send(peerId, packet)
         }
 
+        /** bitchat knows the mesh topology, so it can name the one neighbour a packet should go through. */
+        override fun nextHop(to: String): String? = radio?.nextHop(to)
+
         fun update(now: List<RadioPeer>) {
             val ready = now.filter { it.ready }.map { it.key }.toSet()
             val appeared = ready - linked

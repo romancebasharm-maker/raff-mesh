@@ -26,6 +26,8 @@ data class Envelope(
     val clientUuid: String = id,
     /** رقم حساب رفّ للطرف التاني، أو null لو لسه مش معروف. */
     val toAccount: Long? = null,
+    /** المفتاح العام لصاحب الرسالة (base64، Tink keyset عام). */
+    val pub: String = "",
 ) {
     fun toJson(): String = JSONObject()
         .put("v", 1)
@@ -40,6 +42,7 @@ data class Envelope(
         .put("createdAt", createdAt)
         .put("ttl", ttl)
         .put("to_account", toAccount ?: JSONObject.NULL)
+        .put("pub", pub)
         .toString()
 
     companion object {
@@ -59,6 +62,7 @@ data class Envelope(
                 ttl = o.optInt("ttl", 0),
                 clientUuid = o.optString("client_uuid").ifEmpty { o.getString("id") },
                 toAccount = if (o.isNull("to_account")) null else o.optLong("to_account"),
+                pub = o.optString("pub"),
             )
         } catch (e: Exception) {
             null

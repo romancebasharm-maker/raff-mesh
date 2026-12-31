@@ -41,4 +41,6 @@ dependencies {
     // ٣١ ديسمبر ٢٠٢٦: رفع الرسايل الأوفلاين للسيرفر (بند ١ و٢).
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    // تشفير الرسالة بين الجهازين — مكتبة جاهزة (Apache-2.0)، مفيش كريبتو بالإيد.
+    implementation("com.google.crypto.tink:tink-android:1.15.0")
 }

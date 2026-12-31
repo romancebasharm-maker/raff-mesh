@@ -41,7 +41,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "raff-dm.db", null, 1)
         )
         db.execSQL("CREATE INDEX idx_msg_thread ON messages(threadId, createdAt)")
         db.execSQL("CREATE TABLE outbox (id TEXT PRIMARY KEY, payload TEXT, createdAt INTEGER)")
-        db.execSQL("CREATE TABLE peers (id TEXT PRIMARY KEY, name TEXT, lastSeen INTEGER)")
+        db.execSQL("CREATE TABLE peers (id TEXT PRIMARY KEY, name TEXT, lastSeen INTEGER, pub TEXT)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
@@ -136,6 +136,35 @@ class Store(context: Context) : SQLiteOpenHelper(context, "raff-dm.db", null, 1)
 
     fun markSeen(threadId: String) {
         writableDatabase.execSQL("UPDATE messages SET seen = 1 WHERE threadId = ?", arrayOf(threadId))
+    }
+
+    /**
+     * TOFU: أول مفتاح نشوفه لجار بنثبّته؛ وبعدها أي مفتاح تاني بيترفض.
+     * بيرجّع true لو المفتاح مطابق (أو اتثبت أول مرة).
+     */
+    fun trustPeerKey(peerId: String, pub: String): Boolean {
+        if (pub.isEmpty()) return false
+        val db = writableDatabase
+        var known: String? = null
+        db.rawQuery("SELECT pub FROM peers WHERE id = ?", arrayOf(peerId)).use { c ->
+            if (c.moveToFirst()) known = c.getString(0)
+        }
+        if (known.isNullOrEmpty()) {
+            db.execSQL(
+                "INSERT INTO peers (id, name, lastSeen, pub) VALUES (?, '', ?, ?) " +
+                    "ON CONFLICT(id) DO UPDATE SET pub = excluded.pub",
+                arrayOf(peerId, System.currentTimeMillis(), pub),
+            )
+            return true
+        }
+        return known == pub
+    }
+
+    fun peerKey(peerId: String): String? {
+        readableDatabase.rawQuery("SELECT pub FROM peers WHERE id = ?", arrayOf(peerId)).use { c ->
+            if (c.moveToFirst()) return c.getString(0)
+        }
+        return null
     }
 
     /** صف في الـoutbox: نفس الحمولة اللي اتبعتت على البلوتوث. */

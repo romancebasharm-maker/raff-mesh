@@ -155,6 +155,9 @@ class MainActivity : AppCompatActivity() {
             },
         )
         manager.name = myCodeValue
+        // تشفير الرسايل بين الأجهزة + مخزن الجيران (TOFU) + إعادة المحاولة.
+        manager.store = db
+        manager.seal = Seal(applicationContext)
         manager.start()
         mesh = manager
     }

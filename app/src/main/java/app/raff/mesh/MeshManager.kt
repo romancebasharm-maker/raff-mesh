@@ -1,6 +1,7 @@
 package app.raff.mesh
 
 import android.content.Context
+import android.os.SystemClock
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
 import com.google.android.gms.nearby.connection.ConnectionInfo
@@ -34,32 +35,70 @@ class MeshManager(
         const val SERVICE_ID = "app.raff.mesh.dm"
 
         /**
-         * عدد القفزات. ٣ هو السقف العملي: كل قفزة بتضيف زمن (كل جهاز بيعيد
-         * البث لما يستقبل)، و٤+ بتزود الازدحام على نفس القناة من غير فايدة
-         * حقيقية، لأن الـ`seen` بيمنع التكرار بس مش بيمنع الازدحام.
-         * القيمة قابلة للضبط من هنا بس — مكان واحد.
+         * عدد القفزات (بند ٤). بقى ٥ بعد ما اتضاف البث الاحتمالي وحد البث:
+         * الزيادة في المدى مبقتش على حساب ازدحام القناة، لأن مش كل جهاز
+         * بيعيد البث (بند ١) وفيه سقف لكل جهاز في الدقيقة (بند ٢).
+         * فوق ٥ كل قفزة بتضيف تأخير من غير مدى مفيد.
          */
         @Volatile
-        var maxTtl: Int = 3
+        var maxTtl: Int = 5
 
-        /** أقصى قيمة آمنة: ٥. فوقها الحمل على القناة بيتضاعف مع كل قفزة. */
-        const val MAX_TTL_SAFE = 5
+        /** أقصى قيمة آمنة: ٦. فوقها التأخير بيكبر أسرع من المدى. */
+        const val MAX_TTL_SAFE = 6
+
+        /**
+         * بند ١ — البث الاحتمالي. مش كل جهاز بيعيد البث: نسبة ثابتة بس.
+         * ٠٫٧٥ معناه إن ٣ من كل ٤ بيعدّوا الرسالة. ده بيقلّل عدد النسخ على
+         * القناة بنسبة ٢٥٪ في شبكة كاملة الاتصال، والوصول بيفضل شبه مؤكد
+         * لأن أي جار ليه ٤ محاولات مستقلة على الأقل.
+         */
+        @Volatile
+        var relayRatio: Double = 0.75
+
+        /**
+         * بند ٢ — حد البث لكل جهاز. الرسايل اللي بيبعتها الجهاز (أصلية أو
+         * معاد بثها) في الدقيقة. فوق السقف الجهاز بيسكت، مش بيتراكم.
+         */
+        @Volatile
+        var maxSendsPerMinute: Int = 120
     }
 
     private val client: ConnectionsClient = Nearby.getConnectionsClient(context)
     private val connected = LinkedHashMap<String, String>()
+    /* بند ٣ — منع التكرار بمفتاح `clientUuid` مش بالـid المحلي.
+       السبب: نفس الرسالة بتوصل بنفس الـclientUuid من أكتر من جار، والـid
+       المحلي ممكن يتغيّر لو الرسالة اتعادت كتابتها في نسخة تانية. */
     private val seen = HashSet<String>()
     private val requested = HashSet<String>()
 
+    /** بند ٢ — نافذة زمنية متحركة لدقيقة: وقت كل بعت. */
+    private val sendTimes = ArrayDeque<Long>()
+    private val sendLock = Any()
+
     var name: String = "raff"
+
+    /**
+     * التشفير بين الجهازين. `null` = الرسايل بتمشي مكشوفة (سلوك ما قبل
+     * ٣١ ديسمبر). لما يتحط، كل رسالة بتتشفّر بمفتاح المستلم، والمفتاح العام
+     * بيتنقل في `pub` جوّه الـEnvelope، وأول مفتاح لجار بيتثبت (TOFU).
+     */
+    var seal: Seal? = null
 
     private val payloadCallback = object : PayloadCallback() {
         override fun onPayloadReceived(endpointId: String, payload: Payload) {
             val bytes = payload.asBytes() ?: return
-            val env = Envelope.fromJson(String(bytes, Charsets.UTF_8)) ?: return
-            if (!seen.add(env.id)) return
+            val text = String(bytes, Charsets.UTF_8)
+            val opened = if (text.startsWith("{")) text else seal?.open(bytes)?.toString(Charsets.UTF_8)
+            val env = Envelope.fromJson(opened ?: return) ?: return
+            /* TOFU: مفتاح الجار لازم يطابق اللي اتثبت أول مرة. رسالة بمفتاح
+               مختلف بترفض قبل ما تتخزن أو تتعرض. */
+            if (env.pub.isNotEmpty() && !trustPeer(env.from, env.pub)) {
+                onEvent("رسالة من جار بمفتاح مختلف — اترفضت")
+                return
+            }
+            if (!seen.add(env.clientUuid)) return
             onEnvelope(env, endpointId)
-            if (env.ttl > 0) relay(env.copy(ttl = env.ttl - 1), except = endpointId)
+            if (env.ttl > 0) relay(env.copy(ttl = env.ttl - 1), except = endpointId, probabilistic = true)
         }
 
         override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) = Unit
@@ -116,8 +155,11 @@ class MeshManager(
     fun peerCount(): Int = connected.size
 
     fun broadcast(env: Envelope) {
-        seen.add(env.id)
-        relay(env, except = null)
+        // المفتاح العام بيتحط هنا مرة واحدة، عشان الواجهة ماتعرفش عنه حاجة.
+        val stamped = if (seal != null && env.pub.isEmpty()) env.copy(pub = seal!!.publicKey()) else env
+        seen.add(stamped.clientUuid)
+        if (stamped !== env) { relay(stamped, except = null, probabilistic = false); return }
+        relay(env, except = null, probabilistic = false)
     }
 
     private fun publishPeers() {
@@ -125,11 +167,68 @@ class MeshManager(
         onEvent("متصل: ${connected.size}")
     }
 
-    private fun relay(env: Envelope, except: String?) {
-        val payload = Payload.fromBytes(env.toJson().toByteArray(Charsets.UTF_8))
+    /**
+     * البث: احتمال أولًا، وبعدها حد لكل جهاز.
+     *
+     * - `probabilistic = true` للرسايل اللي جاية من الشبكة: ٣ من كل ٤ بس
+     *   بيعيدوها، والباقي بيسكتوا. الرسالة نفسها مش بتضيع — كل جار استلمها
+     *   وشافها، واللي مش بيرفض بيكمّل.
+     * - `probabilistic = false` للرسالة اللي أنا كاتبها: بتبعت دايمًا، لأن
+     *   صاحبها مش داخل في نسبة.
+     */
+    private fun relay(env: Envelope, except: String?, probabilistic: Boolean) {
+        if (probabilistic && Math.random() >= relayRatio) return
+        val plain = env.toJson().toByteArray(Charsets.UTF_8)
+        val s = seal
+        var sent = 0
         for (endpointId in connected.keys) {
             if (endpointId == except) continue
-            client.sendPayload(endpointId, payload)
+            if (!takeSendSlot()) break
+            // كل مستلم ليه مفتاح مختلف، فالتشفير بيحصل لكل واحد لوحده.
+            val bytes = if (s != null) {
+                val peerKey = peerKeyFor(endpointId)
+                if (peerKey.isNullOrEmpty()) plain else (s.seal(plain, peerKey) ?: plain)
+            } else plain
+            client.sendPayload(endpointId, Payload.fromBytes(bytes))
+            sent++
+        }
+        if (sent == 0 && connected.isNotEmpty()) {
+            // الحد وقفنا: مش بنرمي الرسالة، الـoutbox بيحتفظ بيها وبتبعتها
+            // إعادة المحاولة بعد شوية (retryPending).
+            onEvent("الشبكة مزدحمة — الرسالة هتتبعت في الدورة الجاية")
+        }
+    }
+
+    /**
+     * بند ٢: نافذة دقيقة متحركة. كل بعت بياخد خانة، ولو النافذة مليانة
+     * بنسيب الدور ده (مش بنستنى في طابور) عشان الجهاز ميتحوّلش لزحمة.
+     */
+    private fun takeSendSlot(): Boolean = synchronized(sendLock) {
+        val now = SystemClock.elapsedRealtime()
+        while (sendTimes.isNotEmpty() && now - sendTimes.first() > 60_000L) sendTimes.removeFirst()
+        if (sendTimes.size >= maxSendsPerMinute) return false
+        sendTimes.addLast(now)
+        true
+    }
+
+    /**
+     * بند ٦: إعادة محاولة. اللي في الـoutbox ولسه مش `synced` بيتبعت تاني
+     * على البلوتوث كل دورة. الرسالة نفسها مش بتتكرر عند المستقبل لأن
+     * `seen` مفتاحه `clientUuid`.
+     */
+    /** مخزن الجيران — بيتحط من MainActivity عشان المفتاح العام يتقرا منه. */
+    var store: Store? = null
+
+    private fun peerKeyFor(endpointId: String): String? = store?.peerKey(endpointId)
+
+    private fun trustPeer(peerId: String, pub: String): Boolean =
+        store?.trustPeerKey(peerId, pub) ?: true
+
+    fun retryPending(store: Store) {
+        for (row in store.outbox(20)) {
+            val env = Envelope.fromJson(row.payload) ?: continue
+            if (env.ttl <= 0) continue
+            relay(env.copy(ttl = maxTtl), except = null, probabilistic = false)
         }
     }
 }

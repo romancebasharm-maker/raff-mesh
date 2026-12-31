@@ -26,6 +26,9 @@ class CongestionTest {
     ): CarryNode = CarryNode(
         net.transport(id), MemoryCarryStore(clock = { net.nowMs }), PlainSealer(id), clock = { net.nowMs },
         congestion = congestion,
+        // Seeded per phone: the same network then runs the same way twice, so a red build means the
+        // delivery changed, not the dice.
+        random = kotlin.random.Random(id.hashCode().toLong() * 31 + 17),
         onMessage = { got.add(it) },
     )
 

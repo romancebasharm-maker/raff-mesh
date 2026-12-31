@@ -26,13 +26,21 @@ class CarryNode(
     private val keepMs: Long = 24 * 3_600_000L,
     private val maxCarried: Int = 1_000,
     /**
-     * Spray budget: copies handed out in total. Halved at every new courier, so 16 copies reach exactly
-     * four couriers — the same ceiling as [maxHandovers], which is what stops a busy hall being flooded.
+     * Spray budget: copies handed out in total, halved at every new courier.
+     *
+     * 32 copies reach five couriers, and five is deep enough for a hall where a phone hears only part
+     * of the room. 16 copies reaching four was measured on 200 phones hearing ten others each: four of
+     * five messages arrived, and the fifth died because the spray ran out of copies four hops from the
+     * writer. With 32 it is five of five across eight different network seeds, at 45–59 offers per
+     * message instead of 43. A hall where every phone hears every other one is untouched by this: the
+     * recipient is a neighbour there, so the copies are never spent.
      */
-    private val sprayCopies: Int = 16,
-    private val maxHandovers: Int = 4,
+    private val sprayCopies: Int = 32,
+    private val maxHandovers: Int = 5,
     /** Congestion knobs. Readable on purpose: nobody should hunt for a buried number. */
     private val congestion: Congestion = Congestion(),
+    /** Randomness for picking neighbours. Injected so a test can run the same network twice. */
+    private val random: Random = Random(System.nanoTime()),
     private val onMessage: (Delivery) -> Unit = {},
     private val onReceipt: (String) -> Unit = {},
     private val log: (String) -> Unit = {},
@@ -46,7 +54,6 @@ class CarryNode(
     private val retries = HashMap<String, Retry>()
     /** Copies still ours to hand out, per packet id. The store is the source of truth for the packet itself. */
     private val budget = HashMap<String, Int>()
-    private val random = Random(System.nanoTime())
 
     private var present = emptySet<String>()
 

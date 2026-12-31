@@ -102,7 +102,7 @@ fun Friends(mesh: RaffMesh, openChat: (String) -> Unit) {
             )
         }
         if (ways.bluetooth != Bluetooth.ON) item {
-            Notice(stringResource(R.string.friends_error), stringResource(R.string.friends_error_text), { Art(Lucide.BluetoothOff) }) {
+            Notice(stringResource(R.string.friends_error), stringResource(R.string.friends_error_text), { if (friends.isEmpty()) Art(Lucide.BluetoothOff) }) { // below friends, the button would fall under the bar
                 if (ways.bluetooth == Bluetooth.OFF) BigButton(stringResource(R.string.turn_on), onClick = turnOn)
                 if (ways.bluetooth == Bluetooth.NOT_ALLOWED) BigButton(stringResource(R.string.allow), onClick = rememberAskPermissions())
             }

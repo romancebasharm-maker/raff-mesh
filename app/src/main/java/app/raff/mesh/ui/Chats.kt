@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -76,12 +79,14 @@ fun Chats(mesh: RaffMesh, openChat: (String) -> Unit, findFriends: () -> Unit) {
     val chats = remember(attempt) { mesh.dao.chats() }.loaded(attempt)
     val peers by mesh.peers.collectAsStateWithLifecycle()
     val rows = (chats as? Loaded.Ready)?.value.orEmpty()
+    // Once there are chats the strip keeps its place, so that someone arriving never moves a chat from under a finger.
+    val strip = chats is Loaded.Ready && (peers.isNotEmpty() || rows.isNotEmpty())
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = BarSpace)) {
         item {
             val unread = rows.sumOf { it.unread }
             ScreenTitle(stringResource(R.string.chats), if (unread == 0) stringResource(R.string.no_new_messages) else pluralStringResource(R.plurals.new_messages, unread, unread))
         }
-        if (chats is Loaded.Ready && peers.isNotEmpty()) item { Nearby(mesh, peers, rows, openChat) }
+        if (strip) item { Nearby(mesh, peers, rows, openChat) }
         when {
             chats is Loaded.Loading -> item { LoadingRows() }
             chats is Loaded.Failed -> item {
@@ -127,11 +132,15 @@ private fun LazyListScope.group(rows: List<ChatRow>, color: Color, openChat: (St
         ) { openChat(row.contact.key) }
     }
 
+private val STRIP = 120.dp
+
 /** Who is around, friends first. */
 @Composable
 private fun Nearby(mesh: RaffMesh, peers: List<RadioPeer>, rows: List<ChatRow>, openChat: (String) -> Unit) {
     val known = rows.associateBy { it.contact.key }
-    LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (peers.isEmpty()) Row(Modifier.fillMaxWidth().heightIn(min = STRIP).padding(horizontal = 26.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.nobody_near), style = MaterialTheme.typography.bodyMedium, color = Mute)
+    } else LazyRow(Modifier.heightIn(min = STRIP), contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         items(peers.sortedBy { it.key !in known }, key = { it.key }) { peer ->
             val friend = known[peer.key]?.contact
             Column(

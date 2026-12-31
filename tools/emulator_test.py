@@ -40,19 +40,29 @@ class Phone:
     def shell(self, command, **kw):
         return self.adb("shell", command, **kw).decode(errors="replace")
 
+    def on(self, act, **what):
+        """Compose may redraw between finding a thing and using it; then it has to be found again."""
+        for attempt in range(5):
+            try:
+                return act(self.ui(**what))
+            except Exception as e:
+                if attempt == 4 or not any(sign in repr(e) for sign in ("StaleObject", "UiObjectNotFound")):
+                    raise
+                time.sleep(1)
+
     def sees(self, **what):
-        return self.ui(**what).exists
+        return self.on(lambda found: found.exists, **what)
 
     def tap(self, timeout=60, **what):
         wait(f"{self.letter}: {what}", lambda: self.sees(**what), timeout, quiet=True)
-        self.ui(**what).click()
+        self.on(lambda found: found.click(), **what)
         time.sleep(1)
 
     def tab(self, name):
         self.tap(text=name)
 
     def write(self, text):
-        self.ui(**FIELD).set_text(text)
+        self.on(lambda field: field.set_text(text), **FIELD)
         self.tap(text="إرسال")
 
     def launch(self):
@@ -64,10 +74,16 @@ class Phone:
 
     def open_chat(self, other):
         self.launch()
-        if not self.sees(text="إرسال"):
-            self.tab("المحادثات")
-            self.tap(textStartsWith=other.name)
-        wait(f"{self.letter}: chat is open", lambda: self.sees(text="إرسال"), 60, quiet=True)
+        if self.sees(text="إرسال"):
+            return
+        self.tab("المحادثات")
+
+        def opened():
+            if not self.sees(text="إرسال") and self.sees(textStartsWith=other.name):
+                self.on(lambda found: found.click(), textStartsWith=other.name)
+                time.sleep(2)
+            return self.sees(text="إرسال")
+        wait(f"{self.letter}: chat is open", opened, 60, quiet=True)
 
     def leave_chat(self):
         if self.sees(description="رجوع"):
@@ -136,12 +152,13 @@ def run(a, b, c, apk, table, online):
         wait(f"{p.letter}: welcome", lambda: p.sees(**FIELD), 60)
         if p is a:
             p.save("01-welcome")
-        p.ui(**FIELD).set_text(p.name)
+        p.on(lambda field: field.set_text(p.name), **FIELD)
         if p is a:
             time.sleep(1)
         p.tap(text="ابدأ")
         wait(f"{p.letter}: the service is on", lambda: "MeshService" in p.shell(f"dumpsys activity services {APP}"), 60)
         if p is a:
+            wait("A's list is open", lambda: p.sees(text="المحادثات"), 30, quiet=True)
             p.save("02-chats-empty")
             p.tab("الأصدقاء")
             p.save("03-friends-searching")
@@ -224,6 +241,8 @@ def run(a, b, c, apk, table, online):
             p.bluetooth(True)
             p.leave_chat()
             p.tab("الاتصال")
+            p.ui.swipe_ext("up", 0.5)  # with people around, the internet row starts under the bar
+            time.sleep(1)
             p.tap(text="دخول")
             fields = p.ui(**FIELD)
             fields[0].set_text(fake_site.PEOPLE[1 if p is a else 3][0])
@@ -297,8 +316,8 @@ def main():
         error = e
         for p in phones:
             p.save("failed")
-            with open(f"{OUT}/failed-{p.letter}.xml", "wb") as f:
-                f.write(p.adb("exec-out", "uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml"))
+            with open(f"{OUT}/failed-{p.letter}.xml", "w", encoding="utf-8") as f:
+                f.write(p.ui.dump_hierarchy() if p.ui else "")
     for p in phones:
         with open(f"{OUT}/log-{p.letter}.txt", "wb") as f:
             f.write(p.adb("logcat", "-d", timeout=120))
@@ -313,7 +332,7 @@ def main():
         for label, result, seconds in table:
             f.write(f"| {label} | {result} | {seconds:.0f} |\n")
         if error:
-            f.write(f"\nفشل: {error}\n")
+            f.write(f"\nفشل: {str(error)[:300]}\n")
     if error:
         print(f"::error::{str(error)[:900]}")
         sys.exit(1)

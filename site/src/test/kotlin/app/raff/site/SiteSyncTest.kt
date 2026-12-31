@@ -90,7 +90,9 @@ class SiteSyncTest {
     @BeforeTest fun start() { server.dispatcher = raff; server.start() }
     @AfterTest fun stop() = server.close()
     private fun session(id: Int) = Session("$id", id, "x")
-    private fun both() { assertEquals(Sync.DONE, syncA.run(session(1))); assertEquals(Sync.DONE, syncB.run(session(2))) }
+    /** A run is fine when everything went out — with or without the batch endpoint. */
+    private fun ok(what: Sync) = assertEquals(true, what == Sync.DONE || what == Sync.PARTIAL, "run returned $what")
+    private fun both() { ok(syncA.run(session(1))); ok(syncB.run(session(2))) }
     private fun eachWay(test: () -> Unit) = listOf(false, true).forEach { way ->
         raff.meshSync = way; test()
     }
@@ -101,6 +103,20 @@ class SiteSyncTest {
         assertEquals(listOf("أهلاً", "أهلاً"), b.all.map { it.text })
         assertEquals(2, raff.rows.size)
         assertEquals(listOf("saved", "saved"), a.all.map { it.state })
+    }
+
+    @Test fun `a site without the batch endpoint still gets the message, and says so`() {
+        // The live server answers 404 for /api/messages/mesh-sync today (measured 1 Jan 2027).
+        raff.meshSync = false
+        a.write("m1", "من غير مزامنة جماعية")
+        assertEquals(Sync.PARTIAL, syncA.run(session(1)), "a missing batch endpoint must not look like success")
+        assertEquals(true, syncA.notOffered)
+        ok(syncB.run(session(2)))
+        assertEquals(listOf("من غير مزامنة جماعية"), b.all.map { it.text }, "the plain path must still deliver")
+        // And it must not keep asking: a second run is PARTIAL again, with nothing re-sent.
+        val rowsAfterFirst = raff.rows.size
+        assertEquals(Sync.PARTIAL, syncA.run(session(1)))
+        assertEquals(rowsAfterFirst, raff.rows.size)
     }
 
     @Test fun `the same through mesh-sync`() {
@@ -131,8 +147,8 @@ class SiteSyncTest {
         both(); both()
         assertEquals(false, a.all.single().arrived)
         b.all.single().read = true
-        assertEquals(Sync.DONE, syncB.run(session(2)))
-        assertEquals(Sync.DONE, syncA.run(session(1)))
+        ok(syncB.run(session(2)))
+        ok(syncA.run(session(1)))
         assertEquals(true, a.all.single().arrived)
     }
 

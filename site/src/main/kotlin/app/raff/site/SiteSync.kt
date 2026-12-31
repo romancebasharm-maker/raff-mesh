@@ -27,7 +27,18 @@ interface MessageStore {
     data class Local(val id: String, val sentAtMs: Long)
 }
 
-enum class Sync { DONE, OFFLINE, SIGNED_OUT }
+enum class Sync {
+    DONE,
+    OFFLINE,
+    SIGNED_OUT,
+
+    /**
+     * Everything waiting went out, but this site does not offer the batch endpoint
+     * (`/api/messages/mesh-sync` answered 404/405), so each message was posted on its own.
+     * Nothing is wrong with the account or the connection — the site is simply older than the app.
+     */
+    PARTIAL,
+}
 
 /**
  * Sends what is waiting and fetches what is new. A message may also have come over Bluetooth or Wi-Fi:
@@ -37,6 +48,10 @@ class SiteSync(private val site: RaffSite, private val store: MessageStore) {
     private class Stop(val why: Sync) : Exception(null, null, false, false)
 
     private var uploads = true
+
+    /** True when this run found the site without the batch endpoint. */
+    var notOffered: Boolean = false
+        private set
 
     /** One at a time: two runs side by side could send a message twice. */
     @Synchronized
@@ -48,7 +63,7 @@ class SiteSync(private val site: RaffSite, private val store: MessageStore) {
             if (read > chat.readByMe) site.markRead(session, chat.id, read).orStop()
         }
         send(session)
-        Sync.DONE
+        if (notOffered) Sync.PARTIAL else Sync.DONE
     } catch (stop: Stop) {
         stop.why
     }
@@ -81,7 +96,13 @@ class SiteSync(private val site: RaffSite, private val store: MessageStore) {
                     store.refused(answer.refused)
                     if (batch.none { it.id in answer.saved || it.id in answer.refused }) return
                 }
-                Upload.NotOffered -> uploads = false
+                Upload.NotOffered -> {
+                    // The site is older than the app. Stop asking for the batch endpoint for the rest
+                    // of this run (and of this process: the flag is not reset), and carry on through
+                    // the plain per-message path below so nothing is lost.
+                    uploads = false
+                    notOffered = true
+                }
                 Upload.SignedOut -> throw Stop(Sync.SIGNED_OUT)
                 Upload.TryLater -> throw Stop(Sync.OFFLINE)
             }

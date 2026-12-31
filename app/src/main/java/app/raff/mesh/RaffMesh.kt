@@ -70,7 +70,7 @@ class RaffMesh private constructor(private val context: Context) {
                 !online -> Internet.OFF
                 linked?.session == null -> Internet.SIGNED_OUT
                 last == null -> Internet.CHECKING
-                last == Sync.DONE -> Internet.ON
+                last == Sync.DONE || last == Sync.PARTIAL -> Internet.ON
                 else -> Internet.UNREACHABLE
             }
         )

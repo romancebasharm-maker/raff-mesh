@@ -90,4 +90,34 @@ class CongestionTest {
         assertEquals(0, hub.offersBlockedByRate)
         assertTrue(hub.offersSent >= 1)
     }
+
+    @Test fun `fifty phones with the ceiling on still deliver`() {
+        val net = SimNetwork()
+        val inbox = HashMap<String, MutableList<Delivery>>()
+        val phones = (1..50).map { n ->
+            val id = "P%02d".format(n)
+            val got = mutableListOf<Delivery>()
+            inbox[id] = got
+            node(net, id, Congestion(), got)
+        }
+        // A crowded hall: every phone reaches every other one.
+        for (i in phones.indices) for (j in i + 1 until phones.size) {
+            net.connect("P%02d".format(i + 1), "P%02d".format(j + 1))
+        }
+        net.run()
+
+        val sender = phones[0]
+        val target = inbox.getValue("P50")
+        repeat(10) { sender.send("P50", "m$it") }
+        var ms = 0L
+        while (ms < 180_000 && target.size < 10) { net.run(1_000); ms += 1_000 }
+
+        println(
+            "50 phones: ${target.size}/10 delivered in ${ms}ms, " +
+                "offers=${phones.sumOf { it.offersSent }}, blocked=${phones.sumOf { it.offersBlockedByRate }}"
+        )
+        assertEquals(10, target.size, "a message was lost in the crowd")
+        assertEquals((0..9).map { "m$it" }, target.map { it.text }.sorted())
+        // The ceiling is a burst limit, not a delivery limit: it must not lose messages here.
+    }
 }

@@ -31,6 +31,8 @@ class CarryNode(
      */
     private val sprayCopies: Int = 16,
     private val maxHandovers: Int = 4,
+    /** Congestion knobs. Readable on purpose: nobody should hunt for a buried number. */
+    private val congestion: Congestion = Congestion(),
     private val onMessage: (Delivery) -> Unit = {},
     private val onReceipt: (String) -> Unit = {},
     private val log: (String) -> Unit = {},
@@ -47,6 +49,17 @@ class CarryNode(
     private val random = Random(System.nanoTime())
 
     private var present = emptySet<String>()
+
+    /** Recent offer timestamps, for [Congestion.maxOffersPerMinute]. */
+    private val offerTimes = ArrayDeque<Long>()
+
+    /** How this node behaved, for tests and the debug screen. */
+    var offersSent: Int = 0
+        private set
+    var offersBlockedByRate: Int = 0
+        private set
+    var offersSkippedByChance: Int = 0
+        private set
 
     init {
         // Received before a restart but still held back for an earlier message.
@@ -205,6 +218,18 @@ class CarryNode(
 
     private fun offer(p: Packet, peer: String, trustRadio: Boolean = true) {
         if (p.ttl <= 0 || p.to == me || peer == p.from) return
+        /* Congestion control, in this order:
+           1. Someone else's mail (a relay) may be skipped at random. Our own mail is never skipped:
+              the writer's copy is the one that has to reach the recipient.
+           2. Every offer takes a slot in a one-minute window. When the window is full we stop
+              offering for now — the packet stays in the store and the next tick tries again. */
+        if (peer != p.to && congestion.relayProbability < 1.0 &&
+            random.nextDouble() >= congestion.relayProbability
+        ) {
+            offersSkippedByChance++
+            return
+        }
+        if (!takeOfferSlot(clock())) return
         var out = p
         if (peer != p.to) {
             if (trustRadio && p.to in peers) return
@@ -234,7 +259,21 @@ class CarryNode(
                 "ttl=${p.ttl} hops=${p.hops} peers=${peers.size} appeared=${present.size} " +
                 "direct=${peer == p.to} linked=${peer in present}"
         )
+        offersSent++
         transport.send(peer, ProtoBuf.encodeToByteArray(out.with(ttl = out.ttl - 1, hops = out.hops + 1, arrivedAtMs = 0)))
+    }
+
+    /** One minute, sliding. Full window = this offer is dropped, not queued. */
+    private fun takeOfferSlot(now: Long): Boolean {
+        val cap = congestion.maxOffersPerMinute
+        if (cap <= 0) return true // 0 = no ceiling
+        while (offerTimes.isNotEmpty() && now - offerTimes.first() > 60_000L) offerTimes.removeFirst()
+        if (offerTimes.size >= cap) {
+            offersBlockedByRate++
+            return false
+        }
+        offerTimes.addLast(now)
+        return true
     }
 
     private fun forget(id: String) {

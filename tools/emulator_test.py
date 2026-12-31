@@ -190,7 +190,14 @@ def run(a, b, c, apk, table, online):
         p.bluetooth(True)
         p.ui = uiautomator2.connect(p.serial)
         p.launch()
-        wait(f"{p.letter}: welcome", lambda: p.sees(**FIELD), 60)
+
+        def welcome():
+            slow = p.ui(text="System UI isn't responding")  # Android's own notice after a slow first boot, over the app
+            if slow.exists:
+                print(f"{p.letter}: System UI was slow to start", flush=True)
+                p.ui(text="Wait").click()
+            return p.sees(**FIELD)
+        wait(f"{p.letter}: welcome", welcome, 90)
         if p is a:
             p.save("01-welcome")
         p.on(lambda field: field.set_text(p.name), **FIELD)

@@ -143,7 +143,7 @@ class RaffMesh private constructor(private val context: Context) {
                 )
                 scope.launch {
                     while (true) {
-                        delay(10_000)
+                        delay(2_000)
                         node?.tick()
                     }
                 }

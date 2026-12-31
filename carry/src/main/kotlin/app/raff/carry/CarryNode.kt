@@ -33,6 +33,8 @@ class CarryNode(
     private class Retry(var at: Long, var delay: Long)
     private val retries = HashMap<String, Retry>()
 
+    private var present = emptySet<String>()
+
     init {
         // Received before a restart but still held back for an earlier message.
         store.packets().filter { it.to == me && it.acks.isEmpty() }
@@ -54,6 +56,12 @@ class CarryNode(
     @Synchronized
     fun tick() {
         val now = clock()
+        if (peers != present) {
+            val appeared = peers - present
+            present = peers.toSet()
+            store.packets().filter { it.to in appeared || (it.from == me && appeared.isNotEmpty()) }
+                .forEach { retries.remove(it.id) }
+        }
         for ((from, queue) in waiting) {
             while (queue.isNotEmpty() && now - queue.firstEntry().value.arrivedAtMs >= gapWaitMs) {
                 store.setLastShownSeq(from, queue.firstKey() - 1)

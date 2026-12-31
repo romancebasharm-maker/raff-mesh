@@ -19,12 +19,23 @@ private class TestSealer(private val me: String) : Sealer {
     }
 }
 
-private class Phone(net: SimNetwork, id: String, store: CarryStore = MemoryCarryStore(), maxCarried: Int = 1_000) {
+/**
+ * The tests below assert exact, deterministic relay outcomes ("this phone passes that on"), so they
+ * run with relayProbability = 1.0. The probabilistic default is exercised in CongestionTest.
+ */
+private class Phone(
+    net: SimNetwork,
+    id: String,
+    store: CarryStore = MemoryCarryStore(),
+    maxCarried: Int = 1_000,
+    congestion: Congestion = Congestion(relayProbability = 1.0),
+) {
     val got = mutableListOf<Delivery>()
     val at = mutableListOf<Long>()
     val receipts = mutableListOf<String>()
     val node = CarryNode(
         net.transport(id), store, TestSealer(id), clock = { net.nowMs }, maxCarried = maxCarried,
+        congestion = congestion,
         onMessage = { got.add(it); at.add(net.nowMs) },
         onReceipt = { receipts.add(it) },
     )

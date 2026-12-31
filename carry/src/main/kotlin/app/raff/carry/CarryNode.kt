@@ -223,7 +223,10 @@ class CarryNode(
               the writer's copy is the one that has to reach the recipient.
            2. Every offer takes a slot in a one-minute window. When the window is full we stop
               offering for now — the packet stays in the store and the next tick tries again. */
-        if (peer != p.to && congestion.relayProbability < 1.0 &&
+        /* Only mail we are CARRYING for someone else may be skipped. A packet we wrote
+           (p.from == me) is always offered to every peer: skipping the writer's own copy
+           meant a line of phones delivered nothing at all. */
+        if (p.from != me && peer != p.to && congestion.relayProbability < 1.0 &&
             random.nextDouble() >= congestion.relayProbability
         ) {
             offersSkippedByChance++

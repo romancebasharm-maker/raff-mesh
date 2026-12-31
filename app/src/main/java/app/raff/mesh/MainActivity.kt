@@ -59,7 +59,11 @@ class MainActivity : AppCompatActivity() {
         db = Store(this)
         store = db
         tokens = DeviceToken(this)
-        sync = Sync(this, db, tokens) { msg -> runOnUiThread { status.text = msg } }
+        /* status بتتعمل بعدين في نفس onCreate، فالرد ممكن يوصل قبلها؛
+           بنحميها بـisInitialized بدل ما نقع. */
+        sync = Sync(this, db, tokens) { msg ->
+            runOnUiThread { if (::status.isInitialized) status.text = msg }
+        }
 
         // ٣١ ديسمبر ٢٠٢٦: الرفع بيحصل لما النت يرجع، مش في الخلفية طول الوقت.
         watchNetwork()
@@ -222,11 +226,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
+        // الشبكة: بنشيل الـcallback قبل أي حاجة.
+        netCallback?.let { cb ->
+            (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+                ?.unregisterNetworkCallback(cb)
+        }
+        netCallback = null
         if (isFinishing) {
             mesh?.stop()
             mesh = null
         }
+        super.onDestroy()
     }
     private fun pushPending() {
         if (tokens.get() == null) return
@@ -252,15 +262,6 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             netCallback = null
         }
-    }
-
-    override fun onDestroy() {
-        netCallback?.let { cb ->
-            (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
-                ?.unregisterNetworkCallback(cb)
-        }
-        netCallback = null
-        super.onDestroy()
     }
 
     /**

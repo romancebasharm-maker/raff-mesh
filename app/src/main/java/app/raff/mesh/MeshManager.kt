@@ -158,8 +158,7 @@ class MeshManager(
         // المفتاح العام بيتحط هنا مرة واحدة، عشان الواجهة ماتعرفش عنه حاجة.
         val stamped = if (seal != null && env.pub.isEmpty()) env.copy(pub = seal!!.publicKey()) else env
         seen.add(stamped.clientUuid)
-        if (stamped !== env) { relay(stamped, except = null, probabilistic = false); return }
-        relay(env, except = null, probabilistic = false)
+        relay(stamped, except = null, probabilistic = false)
     }
 
     private fun publishPeers() {

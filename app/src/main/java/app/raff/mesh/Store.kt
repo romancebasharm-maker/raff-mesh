@@ -153,7 +153,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "raff-dm.db", null, 1)
             db.execSQL(
                 "INSERT INTO peers (id, name, lastSeen, pub) VALUES (?, '', ?, ?) " +
                     "ON CONFLICT(id) DO UPDATE SET pub = excluded.pub",
-                arrayOf(peerId, System.currentTimeMillis(), pub),
+                arrayOf<Any?>(peerId, System.currentTimeMillis(), pub),
             )
             return true
         }

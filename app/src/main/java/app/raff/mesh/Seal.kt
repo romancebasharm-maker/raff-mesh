@@ -41,10 +41,12 @@ class Seal(context: Context) {
 
     init {
         HybridConfig.register()
+        /* withSharedPref بيعرّف المكان (SharedPreferences) والـmaster key URI
+           في نفس النداء. استدعاء withMasterKeyUri كمان بيرمي
+           «please use either withSharedPref or withMasterKeyUri». */
         handle = AndroidKeysetManager.Builder()
-            .withSharedPref(context, KEYSET, MASTER)
+            .withSharedPref(context, KEYSET, "android-keystore://$MASTER")
             .withKeyTemplate(HybridKeyTemplates.ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM)
-            .withMasterKeyUri("android-keystore://$MASTER")
             .build()
             .keysetHandle
     }

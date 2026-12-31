@@ -25,8 +25,11 @@ class CarryNode(
     private val maxRetryMs: Long = 60_000,
     private val keepMs: Long = 24 * 3_600_000L,
     private val maxCarried: Int = 1_000,
-    /** How many couriers one message may be handed to. Six keeps a busy hall quiet and still reaches the edges. */
-    private val sprayCopies: Int = 6,
+    /**
+     * Spray budget: copies handed out in total. Halved at every new courier, so 16 copies reach exactly
+     * four couriers — the same ceiling as [maxHandovers], which is what stops a busy hall being flooded.
+     */
+    private val sprayCopies: Int = 16,
     private val maxHandovers: Int = 4,
     private val onMessage: (Delivery) -> Unit = {},
     private val onReceipt: (String) -> Unit = {},
@@ -206,16 +209,23 @@ class CarryNode(
         if (peer != p.to) {
             if (trustRadio && p.to in peers) return
             val handed = handedTo.getOrPut(p.id) { HashSet() }
-            if (peer in handed || handed.size >= maxHandovers) return
-            // Spray-and-wait: a courier that meets a new courier gives it half of what it still holds and
-            // keeps the other half to deliver itself. One copy left means it is ours to hand over.
-            val left = budget.getOrPut(p.id) { p.copies }
-            if (left <= 1) return
-            val give = left / 2
-            handed.add(peer)
-            budget[p.id] = left - give
-            store.replace(p.with(copies = left - give))
-            out = p.with(copies = give)
+            val first = peer !in handed
+            if (first) {
+                if (handed.size >= maxHandovers) return
+                // Spray-and-wait: a courier that meets a NEW courier gives it half of what it still holds and
+                // keeps the other half to deliver itself. One copy left means it is ours to hand over.
+                val left = budget.getOrPut(p.id) { p.copies }
+                if (left <= 1) return
+                val give = left / 2
+                handed.add(peer)
+                budget[p.id] = left - give
+                store.replace(p.with(copies = left - give))
+                out = p.with(copies = give)
+            } else {
+                // A repeat to a courier we already gave it to: the radio loses packets, so this is a retry,
+                // not a second copy. Sends the same budget again, never a fresh one.
+                out = p.with(copies = maxOf(1, p.copies / 2))
+            }
         }
         // 31 Dec 2026: the emulator run failed with no way to tell a missing link from a dropped packet.
         // One line per offer, ids truncated, no message text.
